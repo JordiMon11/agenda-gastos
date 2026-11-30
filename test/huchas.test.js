@@ -67,6 +67,10 @@ test('1. se reconocen los textos de hucha y su nombre', () => {
   assert.equal(C.typeOf('COMPRA MERCADONA', -20), 'card');
   assert.equal(H.nameFromDescription('TRASPASO A HUCHA REGALOS NAVIDAD REF 12345'), 'Regalos Navidad');
   assert.equal(H.nameFromDescription('APORTACION HUCHA'), '');
+  // Texto real de Imagin: el nombre de la hucha va al final, y aunque coincida con un comercio (Digi) sigue siendo una hucha
+  assert.equal(C.typeOf('Retirada de la hucha DIGI', 20), 'piggy');
+  assert.equal(C.typeOf('Aportación a la hucha DIGI', -20), 'piggy');
+  assert.equal(H.nameFromDescription('Retirada de la hucha DIGI'), 'Digi');
 });
 
 test('2. al importar, cada movimiento va a la hucha con el mismo nombre (sin tildes ni mayúsculas) y no cuenta como gasto', async () => {
