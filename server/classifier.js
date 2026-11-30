@@ -16,6 +16,20 @@ for (const k of ['importRules', 'dictionary']) if (!Array.isArray(db[k])) db[k] 
 // Texto que describe un movimiento ya guardado (para clasificarlo igual que uno del banco)
 const textOf = (x) => [x.notes && x.notes !== x.name ? x.notes : '', x.name, x.place].filter(Boolean).join(' ').slice(0, 300) || x.name || '';
 const confirmed = (x) => !x.review || x.review === 'confirmed';
+// Categoría concreta que el diccionario reconoce pero que aún no tienes (Supermercado, Farmacia, Cafeterías…): se crea sola
+const catNorm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+function ensureCategory(user, name) {
+  const n = catNorm(name);
+  if (!n) return null;
+  const ex = of(db.categories, user.id).find((c) => catNorm(c.name) === n);
+  if (ex) return ex.id;
+  const [icon, color] = C.CATEGORY_STYLE[name] || ['tag', '#64748b'];
+  const c = { id: store.id(), userId: user.id, name: String(name).slice(0, 40), icon, color, createdAt: new Date().toISOString(), auto: true };
+  db.categories.push(c);
+  return c.id;
+}
+// Categoría que se pone a un movimiento clasificado: la que tienes o, si es una concreta que no tienes, se crea
+const categoryFor = (user, cl) => (cl.categoryId && cl.confidence >= C.MEDIUM ? cl.categoryId : !cl.categoryId && cl.suggestedCategory && cl.confidence >= C.MEDIUM ? ensureCategory(user, cl.suggestedCategory) : null);
 
 function historyOf(user) {
   const count = new Map();
@@ -52,9 +66,10 @@ function onExpenseCreated(user, e, { userCategory }) {
     return e;
   }
   const cl = classifyWith(contextFor(user), { description: textOf(e), amount: -Math.abs(e.amount) });
-  if (cl.categoryId && cl.confidence >= C.MEDIUM) e.categoryId = cl.categoryId;
+  const cat = categoryFor(user, cl);
+  if (cat) e.categoryId = cat;
   e.cls = clsOf(cl);
-  e.review = cl.categoryId ? cl.review : 'pending';
+  e.review = cat ? cl.review : 'pending';
   return e;
 }
 
@@ -107,8 +122,8 @@ function reclassify(user) {
   let changed = 0;
   for (const e of of(db.expenses, user.id)) {
     if (confirmed(e) || e.refund) continue;
-    const cl = classifyWith(ctx, { description: textOf(e), amount: -Math.abs(e.amount) });
-    const cat = cl.categoryId && cl.confidence >= C.MEDIUM ? cl.categoryId : e.categoryId;
+    const cl = classifyWith(ctx, { description: textOf(e), amount: -Math.abs(e.amount), mcc: e.mcc });
+    const cat = categoryFor(user, cl) || e.categoryId;
     if (cat !== e.categoryId || cl.confidence !== e.cls?.confidence) changed++;
     e.categoryId = cat;
     e.cls = clsOf(cl);
@@ -295,4 +310,4 @@ router.post('/classify', (req, res) => {
   res.json({ ...cl, typeLabel: C.TYPES[cl.type]?.label });
 });
 
-module.exports = { router, contextFor, classifyWith, clsOf, onExpenseCreated, upsertRule, applyRule, matchesOfRule, reclassify, ownTransferCandidates, convertToTransfer, textOf, MATCHES };
+module.exports = { ensureCategory, categoryFor, router, contextFor, classifyWith, clsOf, onExpenseCreated, upsertRule, applyRule, matchesOfRule, reclassify, ownTransferCandidates, convertToTransfer, textOf, MATCHES };

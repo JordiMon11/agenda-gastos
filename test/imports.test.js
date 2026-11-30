@@ -121,7 +121,8 @@ test('CSV: banco, columnas, signos, clasificación, transferencias y devolucione
   assert.equal(by('MERCADONA').merchant, 'Mercadona');
   assert.equal(by('MERCADONA').categoryId, cat('Supermercado'));
   assert.equal(by('MERCADONA').type, 'card');
-  assert.equal(by('REPSOL').suggestedCategory || by('REPSOL').categoryId, cat('Transporte'));
+  // Categoría concreta que el usuario aún no tiene: se propone «+ Crear Gasolina» ya elegida
+  assert.equal(by('REPSOL').categoryId, 'new:Gasolina');
   assert.equal(by('NETFLIX').categoryId, cat('Suscripciones'));
   assert.equal(by('DEVOLUCION').type, 'refund');
   assert.equal(by('TRASPASO').type, 'transfer');
@@ -259,7 +260,7 @@ test('PDF con texto, PDF escaneado y texto de OCR', async () => {
   // Sin signo en el PDF: se deduce por la evolución del saldo
   assert.equal(an.rows[1].amount, 150);
   assert.equal(an.rows[2].amount, -12.4);
-  assert.equal(an.rows[2].categoryId, cat('Salud'));
+  assert.equal(an.rows[2].categoryId, 'new:Farmacia');
 
   const scanned = makePdf([]);
   const sc = await analyze(A, 'escaneado.pdf', scanned);
@@ -281,7 +282,7 @@ test('OFX, CAMT.053 y Norma 43', async () => {
   assert.equal(o.format, 'ofx');
   assert.equal(o.bank.name, 'ING');
   assert.deepEqual(o.rows.map((r) => r.amount), [-23.5, 1200]);
-  assert.equal(o.rows[0].categoryId, cat('Comida'));
+  assert.equal(o.rows[0].categoryId, 'new:Comida a domicilio');
 
   const camt = `<?xml version="1.0"?><Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.02"><BkToCstmrStmt><Stmt><Acct><Id><IBAN>ES9100811234561234567890</IBAN></Id></Acct>
 <Ntry><Amt Ccy="EUR">64.20</Amt><CdtDbtInd>DBIT</CdtDbtInd><BookgDt><Dt>${ymdAgo(5)}</Dt></BookgDt><AcctSvcrRef>REF-1</AcctSvcrRef><NtryDtls><TxDtls><RltdPties><Cdtr><Nm>ENDESA ENERGIA</Nm></Cdtr></RltdPties><RmtInf><Ustrd>Factura luz</Ustrd></RmtInf></TxDtls></NtryDtls></Ntry>
@@ -291,7 +292,7 @@ test('OFX, CAMT.053 y Norma 43', async () => {
   assert.equal(c.bank.name, 'Banco Sabadell');
   assert.equal(c.rows[0].amount, -64.2);
   assert.match(c.rows[0].description, /ENDESA/);
-  assert.equal(c.rows[0].categoryId, cat('Facturas'));
+  assert.equal(c.rows[0].categoryId, 'new:Electricidad');
   await assert.rejects(analyze(A, 'malo.xml', '<?xml version="1.0"?><!DOCTYPE x [<!ENTITY a "b">]><Document><BkToCstmrStmt><Ntry></Ntry></BkToCstmrStmt></Document>'), /no permitidas/);
 
   const d6 = ymdAgo(2).slice(2).replace(/-/g, '');

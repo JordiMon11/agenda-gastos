@@ -125,8 +125,9 @@ function analyzeRows(user, account, parsed) {
       type: cl.type, categoryId: cl.categoryId, suggestedCategory: cl.suggestedCategory, incomeSource: cl.incomeSource || null,
       subcategory: cl.subcategory || '', rule: cl.rule || '', source: cl.source || '', review: cl.review || 'pending', counterparty: cl.counterparty || '',
       confidence: cl.confidence, reason: cl.reason, status: 'new', notes: [], selected: true, counterpartId: null, dupOf: null, refundOf: null, recurringMatch: null,
-      paymentMethod: C.paymentMethodOf(cl.type, r.description), error: r.error || '',
+      paymentMethod: C.paymentMethodOf(cl.type, r.description), error: r.error || '', mcc: r.mcc ?? null,
     };
+    if (!row.categoryId && row.suggestedCategory && row.confidence >= C.MEDIUM && row.amount < 0) row.categoryId = 'new:' + row.suggestedCategory;
     if (row.error) { row.status = 'review'; row.selected = false; row.notes.push(row.error); return row; }
     if (known.has(row.fp)) { row.status = 'duplicate'; row.selected = false; row.notes.push('Ya importado antes'); return row; }
 
@@ -303,7 +304,7 @@ async function commitImport(user, b) {
   let dupSkipped = 0, excluded = 0, incomeTotal = 0, expenseTotal = 0, transfersCount = 0;
   const catByName = new Map(cats.map((c) => [St.norm(c.name), c]));
   const PALETTE = ['#0ea5e9', '#16a34a', '#f97316', '#9333ea', '#db2777', '#ca8a04', '#2563eb', '#dc2626'];
-  const ICONS = { gasolina: 'fuel', restaurantes: 'utensils', electricidad: 'zap', suministros: 'droplets', 'internet y telefono': 'wifi', seguros: 'shield', impuestos: 'landmark', educacion: 'graduation-cap', comisiones: 'percent', efectivo: 'banknote' };
+  const STYLE = Object.fromEntries(Object.entries(C.CATEGORY_STYLE).map(([k, v]) => [St.norm(k), v]));
   const categoryFor = (v) => {
     if (!v) return null;
     if (typeof v === 'string' && v.startsWith('new:')) {
@@ -311,7 +312,7 @@ async function commitImport(user, b) {
       if (!name) return null;
       const n = St.norm(name);
       if (catByName.has(n)) return catByName.get(n).id;
-      const c = { id: store.id(), userId: user.id, name, icon: ICONS[n] || 'tag', color: PALETTE[catByName.size % PALETTE.length], createdAt: now };
+      const c = { id: store.id(), userId: user.id, name, icon: STYLE[n]?.[0] || 'tag', color: STYLE[n]?.[1] || PALETTE[catByName.size % PALETTE.length], createdAt: now, auto: true };
       catByName.set(n, c);
       created.categories.push(c);
       return c.id;
@@ -381,7 +382,7 @@ async function commitImport(user, b) {
     const e = {
       id: store.id(), userId: user.id, name: (merchant || description).slice(0, 100), amount: round(type === 'refund' ? -Math.abs(amount) : Math.abs(amount)),
       categoryId: categoryFor(r.categoryId), date, place: merchant, notes: description, accountId: account.id,
-      paymentMethod: L.PAYMENT_METHODS[r.paymentMethod] ? r.paymentMethod : C.paymentMethodOf(type, description), tags: [], movementType: type, cls, review, ...base,
+      paymentMethod: L.PAYMENT_METHODS[r.paymentMethod] ? r.paymentMethod : C.paymentMethodOf(type, description), tags: [], movementType: type, cls, review, ...base, ...(r.mcc && /^\d{3,4}$/.test(String(r.mcc)) ? { mcc: String(r.mcc) } : {}),
     };
     if (!e.categoryId && review === 'auto') e.review = 'pending';
     if (type === 'transfer_out' && r.counterparty) e.counterparty = String(r.counterparty).slice(0, 60);

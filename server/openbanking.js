@@ -119,7 +119,7 @@ const enableBanking = {
         out.push({
           bankId: t.entry_reference || t.transaction_id || '', date: (t.booking_date || t.value_date || '').slice(0, 10), valueDate: (t.value_date || '').slice(0, 10) || null,
           description: [party, ...(t.remittance_information || [])].filter(Boolean).join(' · ').slice(0, 300) || 'Movimiento', amount: round(amount), currency: t.transaction_amount?.currency || 'EUR',
-          ref: t.reference_number || '', kindHint: t.bank_transaction_code?.description || '', balance: null,
+          ref: t.reference_number || '', kindHint: t.bank_transaction_code?.description || '', balance: null, mcc: t.merchant_category_code || null,
         });
       }
       key = d.continuation_key;
@@ -151,14 +151,14 @@ function demoTransactions(externalId) {
     'uno-corriente': [
       [28, 'NOMINA EMPRESA DEMO SL', 1850], [26, 'RECIBO ALQUILER VIVIENDA', -650], [25, 'COMPRA TARJ. MERCADONA 0452', -62.3], [22, 'RECIBO ENDESA ENERGIA', -54.1],
       [20, 'NETFLIX.COM', -12.99], [18, 'REPSOL ESTACION 1234', -48], [15, 'TRASPASO A CUENTA AHORRO', -300], [12, 'UBER EATS', -21.5],
-      [10, 'FARMACIA CENTRAL', -9.4], [8, 'BIZUM ENVIADO A JUAN PEREZ', -15], [5, 'COMPRA AMAZON.ES', -35], [3, 'DEVOLUCION COMPRA AMAZON', 35], [2, 'TIENDA DESCONOCIDA XYZ', -18], [16, 'TRASPASO A HUCHA VIAJE JAPON', -80], [7, 'RETIRADA DE HUCHA VIAJE JAPON', 30],
+      [10, 'FARMACIA CENTRAL', -9.4], [8, 'BIZUM ENVIADO A JUAN PEREZ', -15], [5, 'COMPRA AMAZON.ES', -35], [3, 'DEVOLUCION COMPRA AMAZON', 35], [2, 'TIENDA DESCONOCIDA XYZ', -18, 5651], [16, 'TRASPASO A HUCHA VIAJE JAPON', -80], [7, 'RETIRADA DE HUCHA VIAJE JAPON', 30],
     ],
     'uno-ahorro': [[15, 'TRASPASO DESDE CUENTA NOMINA', 300]],
     'uno-hucha': [[20, 'APORTACION A HUCHA VACACIONES', 100]],
     'dos-corriente': [[24, 'TRANSFERENCIA RECIBIDA DE PEDRO', 120], [14, 'LIQUIDACION TARJETA CREDITO', -230.4], [6, 'LIDL SUPERMERCADOS', -27.8]],
     'dos-tarjeta': [[19, 'ZARA ESPANA', -59.95], [11, 'CINESA LA GAVIA', -18], [4, 'SPOTIFY AB', -10.99]],
   };
-  return (T[externalId] || []).map(([n, desc, amount], i) => ({ bankId: `${externalId}-${i}-${n}`, date: d(n), valueDate: d(n), description: desc, amount, currency: 'EUR', ref: '', kindHint: '', balance: null }));
+  return (T[externalId] || []).map(([n, desc, amount, mcc], i) => ({ bankId: `${externalId}-${i}-${n}`, date: d(n), valueDate: d(n), description: desc, amount, currency: 'EUR', ref: '', kindHint: '', balance: null, mcc: mcc || null }));
 }
 const demo = {
   id: 'demo',

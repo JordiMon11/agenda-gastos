@@ -183,9 +183,13 @@ Orden de prioridad:
 1. **Tus reglas**: el comercio es…, la descripción contiene…, o viene de / va a… (por ejemplo, una nómina). Si dos reglas tuyas se contradicen, el movimiento se marca para revisar.
 2. **Tu historial**: si ya has clasificado igual ese comercio al menos 2 veces.
 3. **Tus palabras**: lo que añadas en *Ajustes → Clasificación*.
-4. **Diccionario general de comercios españoles**: Mercadona → Alimentación, Repsol → Gasolina, Netflix → Suscripciones…
+4. **Diccionario general de comercios españoles** (cientos de comercios), con **categorías concretas**: Mercadona → Supermercado, Starbucks → Cafeterías, Glovo → Comida a domicilio, Farmacia → Farmacia, Zara → Ropa y calzado, Cabify → Taxi y VTC, Parking → Coche, Estanco → Tabaco, Bet365 → Apuestas y loterías, Unicef → Donaciones…
+   - Si aún no tienes esa categoría, **la app la crea sola** con su icono y color (también al conectar el banco y al apuntar un gasto sin categoría).
+5. **Código de comercio del banco (MCC)**: con los pagos con tarjeta, el banco conectado envía el tipo de comercio que asigna Visa o Mastercard. Así se clasifican también comercios con nombres raros (por ejemplo, «COMERCIAL LOPEZ SL» con código 5912 → Farmacia). Los códigos genéricos («tiendas varias») quedan para revisar.
    - Cada grupo se puede cambiar de categoría o desactivar.
-5. **IA (opcional y de pago)**: solo con `ANTHROPIC_API_KEY`. Se envía únicamente la descripción limpia, sin importes, números ni IBAN, y el resultado siempre queda para revisar.
+6. **IA (opcional y de pago)**: solo con `ANTHROPIC_API_KEY`. Se envía únicamente la descripción limpia, sin importes, números ni IBAN, y el resultado siempre queda para revisar.
+
+Para pasar a las categorías concretas los movimientos que ya tenías, pulsa **Reclasificar** en *Movimientos → Revisión* (no toca los que ya confirmaste).
 
 **Aprende de ti:** si cambias la categoría de un movimiento, la app pregunta si quieres aplicarla a los próximos de ese comercio y a los parecidos que aún no has confirmado.
 
@@ -199,7 +203,7 @@ Orden de prioridad:
 
 Los porcentajes no son inventados: salen de `node scripts/calibrar-clasificacion.js control`, que mide la precisión con `test/fixtures/clasificacion-control.json`. Son 66 movimientos con el formato real de los extractos españoles, que **no** se usan para ajustar el diccionario.
 
-- Resultado: 56 de 56 aciertos del diccionario. Con ese tamaño de muestra se declara 94 % (el límite inferior al 95 % de seguridad), no 100 %.
+- Resultado: 57 de 57 aciertos del diccionario en el control y 54 de 54 en un segundo control con los comercios nuevos (`node scripts/calibrar-clasificacion.js control2`). Con ese tamaño de muestra se declara 94 % (el límite inferior al 95 % de seguridad), no 100 %.
 - Ese conjunto imita extractos reales, pero no son tus datos: con tus movimientos la precisión puede ser algo menor. Para eso está la revisión.
 
 **Revisión inteligente** (*Movimientos → Revisión*) muestra:

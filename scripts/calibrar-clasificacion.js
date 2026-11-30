@@ -5,7 +5,7 @@ const path = require('path');
 const C = require('../server/classify');
 const FIX = (n) => require(path.join(__dirname, '..', 'test', 'fixtures', n)).items;
 
-function measure(items = FIX(process.argv[2] === 'control' ? 'clasificacion-control.json' : 'clasificacion.json')) {
+function measure(items = FIX(process.argv[2] === 'control' ? 'clasificacion-control.json' : process.argv[2] === 'control2' ? 'clasificacion-control-2.json' : 'clasificacion.json')) {
   // Un usuario con una categoría por cada categoría del diccionario (como si las tuviera todas)
   const names = [...new Set(C.DICTIONARY.filter((e) => !e.income).map((e) => e.category))];
   const cats = names.map((n, i) => ({ id: 'c' + i, name: n }));
