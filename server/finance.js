@@ -97,6 +97,7 @@ router.put('/savings/:id', h(async (req, res) => {
 }));
 router.delete('/savings/:id', h(async (req, res) => {
   const s = findMine(db.savings, req);
+  if (db.savingMoves.some((m) => m.savingId === s.id && m.fromBank)) throw new HttpError(400, 'Esta hucha tiene movimientos de tu banco. Pásalos a otra hucha o márcalos como «no era de una hucha» en Movimientos → Revisión antes de borrarla.');
   db.savings.splice(db.savings.indexOf(s), 1);
   db.savingMoves = db.savingMoves.filter((m) => m.savingId !== s.id);
   store.save();

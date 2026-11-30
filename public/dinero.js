@@ -39,7 +39,7 @@ async function renderAccounts(el) {
     <div class="card span2"><div class="card-head"><h3>${ic('chart-pie', 'sm')}Dónde está tu dinero</h3><div class="btn-group"><button class="btn sm" id="btnTransfer">${ic('arrow-left-right', 'sm')}Transferir</button><button class="btn sm" id="btnImpAcc">${ic('upload', 'sm')}Importar extracto</button></div></div>
       ${w.accounts.length ? `<div class="dist-bar">${w.accounts.filter((a) => a.share > 0).map((a) => `<span style="flex:${a.share};--c:${safeColor(a.color || '#1e3a8a')}" title="${esc(a.name)} · ${a.share} %"></span>`).join('')}</div>` : ''}
       <div class="acc-grid" id="accGrid">${w.accounts.map(accountCard).join('') || emptyHtml('landmark', 'Añade o conecta tu primera cuenta', 'Indica tu cuenta del banco, tarjeta o efectivo con su saldo, o conecta tu banco para que se actualice solo.', `<button class="btn primary sm" id="emptyAcc">${ic('plus', 'sm')}Añadir cuenta</button>`)}</div>
-      ${w.piggies.length ? `<div class="mini-label" style="margin-top:14px">Huchas</div><div class="list">${w.piggies.map((p) => `<div class="li">${catIc({ color: p.color, icon: p.icon || 'piggy-bank' }, 'sm')}<div class="main"><b>${esc(p.name)}</b><small>${p.location === 'separada' ? 'Aparte de tus cuentas · se suma al total' : `Apartado dentro de ${esc(w.accounts.find((a) => a.id === p.accountId)?.name || 'tu cuenta principal')} · no se suma dos veces`}</small></div><div class="amt">${eur(p.balance)}</div></div>`).join('')}</div>` : ''}
+      ${w.piggies.length ? `<div class="mini-label" style="margin-top:14px">Huchas</div><div class="list">${w.piggies.map((p) => `<div class="li">${catIc({ color: p.color, icon: p.icon || 'piggy-bank' }, 'sm')}<div class="main"><b>${esc(p.name)}</b><small>${p.location === 'separada' && p.linkedAccountId ? `Hucha de ${esc(w.accounts.find((a) => a.id === p.linkedAccountId)?.name || 'tu banco')} · el banco ya la descuenta de la cuenta · se suma al total` : p.location === 'separada' ? 'Aparte de tus cuentas · se suma al total' : `Apartado dentro de ${esc(w.accounts.find((a) => a.id === p.accountId)?.name || 'tu cuenta principal')} · no se suma dos veces`}</small></div><div class="amt">${eur(p.balance)}</div></div>`).join('')}</div>` : ''}
     </div>
     <div class="card"><div class="card-head"><h3>${ic('chart-line', 'sm')}Evolución</h3></div><div class="chart-box" style="height:200px"><canvas id="wEvo"></canvas></div>
       <p class="set-desc" style="margin:8px 0 0">Saldo de todas tus cuentas a final de cada mes, calculado con el último saldo del banco y tus movimientos.</p></div>
@@ -317,6 +317,52 @@ function disconnectBank(c) {
 
 // ================= REVISIÓN INTELIGENTE =================
 const REV = { state: 'pending', sel: new Set() };
+// ---------- Huchas enlazadas con el banco (en Revisión) ----------
+async function paintPiggyCard(box) {
+  if (!box) return;
+  let d;
+  try { d = await api('/piggy/bank'); } catch { box.innerHTML = ''; return; }
+  if (!d.review.length && !d.candidates.length && !d.recent.length) { box.innerHTML = ''; return; }
+  const opts = (sel, suggestNew) => `${suggestNew ? `<option value="new:${esc(suggestNew)}" selected>+ Nueva «${esc(suggestNew)}»</option>` : ''}${d.piggies.map((p) => `<option value="${p.id}" ${p.id === sel ? 'selected' : ''}>${esc(p.name)} (${eur(p.balance)})</option>`).join('')}<option value="ask">+ Otra hucha nueva…</option>`;
+  const dir = (m) => (m.type === 'in' ? `${esc(m.accountName || 'Cuenta')} → hucha` : `hucha → ${esc(m.accountName || 'cuenta')}`);
+  const sure = d.candidates.filter((c) => c.match.confidence >= 0.85).length;
+  box.innerHTML = `<div class="card"><div class="card-head"><h3>${ic('piggy-bank', 'sm')}Huchas y tu banco</h3>${sure ? `<button class="btn sm primary" id="pgAll">${ic('check-check', 'sm')}Enlazar los ${sure} seguros</button>` : ''}</div>
+    <p class="set-desc">Cuando tu banco mueve dinero a una hucha o lo saca, no es un gasto ni un ingreso: la app lo pasa a la hucha con el mismo nombre. Si se equivoca, cámbiala o pulsa «No era de una hucha» y el dinero vuelve a la cuenta.</p>
+    ${d.candidates.length ? `<div class="mini-label">Parecen movimientos de una hucha</div><div class="list">${d.candidates.map((c) => `<div class="li pg-row" data-kind="${c.kind}" data-id="${c.id}">
+      <span class="ichip sm">${ic('piggy-bank', 'sm')}</span>
+      <div class="main"><b>${esc(c.name)} · ${signed(c.amount)}</b><small>${fmtDate(c.date)} · ${c.amount < 0 ? 'Aportación a' : 'Retirada de'} «${esc(c.match.name)}» · ${esc(c.match.how)} · ${Math.round(c.match.confidence * 100)}%</small></div>
+      <div class="row-actions"><select class="pg-sel">${opts(c.match.savingId, c.match.savingId ? '' : c.match.create)}</select><button class="btn sm primary" data-pglink>Es de esta hucha</button><button class="btn sm" data-pgno>No</button></div></div>`).join('')}</div>` : ''}
+    ${d.review.length ? `<div class="mini-label">Revisa de qué hucha son</div><div class="list">${d.review.map((m) => `<div class="li pg-row" data-move="${m.id}">
+      <span class="ichip sm">${ic('piggy-bank', 'sm')}</span>
+      <div class="main"><b>${esc(m.saving)} · ${eur(m.amount)}</b><small>${fmtDate(m.date)} · ${dir(m)} · «${esc(m.note)}»${m.how ? ' · ' + esc(m.how) : ''}</small></div>
+      <div class="row-actions"><select class="pg-sel">${opts(m.savingId)}</select><button class="btn sm primary" data-pgmove>Guardar</button><button class="btn sm" data-pgundo>No era de una hucha</button></div></div>`).join('')}</div>` : ''}
+    ${d.recent.length ? `<details class="sync-log"><summary>Últimos movimientos de huchas desde el banco (${d.recent.length})</summary><div class="list">${d.recent.map((m) => `<div class="li pg-row" data-move="${m.id}">
+      <div class="main"><b>${esc(m.saving)} · ${m.type === 'in' ? '+' : '−'}${eur(m.amount)}</b><small>${fmtDate(m.date)} · ${dir(m)} · «${esc(m.note)}»</small></div>
+      <div class="row-actions"><select class="pg-sel">${opts(m.savingId)}</select><button class="btn sm" data-pgmove>Cambiar</button><button class="icon-btn sm danger" data-pgundo title="No era de una hucha">${ic('undo-2', 'sm')}</button></div></div>`).join('')}</div></details>` : ''}
+  </div>`;
+  hydrate(box);
+  const choice = (row) => {
+    const v = row.querySelector('.pg-sel').value;
+    if (v === 'ask') { const n = (prompt('Nombre de la hucha nueva:') || '').trim(); return n ? { newName: n } : null; }
+    return v.startsWith('new:') ? { newName: v.slice(4) } : { savingId: v };
+  };
+  box.querySelectorAll('.pg-sel').forEach((s) => (s.onchange = () => { if (s.value === 'ask') { const n = (prompt('Nombre de la hucha nueva:') || '').trim(); if (n) { s.insertAdjacentHTML('afterbegin', `<option value="new:${esc(n)}" selected>+ Nueva «${esc(n)}»</option>`); } else s.selectedIndex = 0; } }));
+  box.onclick = async (ev) => {
+    const b = ev.target.closest('[data-pglink],[data-pgno],[data-pgmove],[data-pgundo],#pgAll');
+    if (!b) return;
+    const row = b.closest('.pg-row');
+    b.disabled = true;
+    try {
+      if (b.id === 'pgAll') { const r = await api('/piggy/candidates/link-all', { method: 'POST' }); toast(`${r.linked} movimientos pasados a sus huchas`); }
+      else if (b.dataset.pglink !== undefined) { const c = choice(row); if (!c) { b.disabled = false; return; } await api('/piggy/candidates/link', { method: 'POST', body: { kind: row.dataset.kind, id: row.dataset.id, ...c } }); toast('Pasado a la hucha'); }
+      else if (b.dataset.pgno !== undefined) { await api('/piggy/candidates/dismiss', { method: 'POST', body: { id: row.dataset.id } }); }
+      else if (b.dataset.pgmove !== undefined) { const c = choice(row); if (!c) { b.disabled = false; return; } await api(`/piggy/bank/${row.dataset.move}/reassign`, { method: 'POST', body: c }); toast('Hucha cambiada: el dinero está ahora en la correcta'); }
+      else if (b.dataset.pgundo !== undefined) { const r = await api(`/piggy/bank/${row.dataset.move}/undo`, { method: 'POST' }); toast(r.kind === 'expense' ? 'El dinero ha vuelto: queda como gasto de la cuenta' : 'El dinero ha vuelto: queda como ingreso de la cuenta'); }
+      await loadAccounts();
+      paintPiggyCard(box);
+    } catch (e) { toast(e.message, true); b.disabled = false; }
+  };
+}
 async function renderSmartReview(el) {
   const d = await api('/review?state=' + REV.state);
   REV.sel = new Set([...REV.sel].filter((k) => d.items.some((x) => `${x.kind}:${x.id}` === k)));
@@ -333,6 +379,7 @@ async function renderSmartReview(el) {
     <p class="set-desc">Estos pares parecen dinero que has movido de una cuenta tuya a otra. Si lo son, únelos: dejarán de contar como gasto e ingreso.</p>
     <div class="list">${d.ownTransfers.map((p) => `<div class="li"><div class="main"><b>${esc(accOf(p.expense.accountId)?.name || '?')} → ${esc(accOf(p.income.accountId)?.name || '?')} · ${eur(p.amount)}</b><small>«${esc(p.expense.name)}» (${fmtDate(p.expense.date)}) y «${esc(p.income.name)}» (${fmtDate(p.income.date)})${p.sure ? '' : ' · No hay palabras de traspaso: confírmalo'}</small></div>
       <div class="row-actions"><button class="btn sm primary" data-join="${p.expense.id}|${p.income.id}">Es un traspaso</button><button class="btn sm" data-nojoin="${p.expense.id}|${p.income.id}">No</button></div></div>`).join('')}</div></div>` : ''}
+  <div id="pgCard"></div>
   <div class="card">
     <div class="toolbar" style="justify-content:space-between">
       <div class="seg sm" id="revTabs">${tab('pending', 'Pendientes', d.counts.pending)}${tab('review', 'Dudosos', d.counts.review)}${tab('auto', 'Automáticos', d.counts.auto)}${tab('confirmed', 'Confirmados', d.counts.confirmed)}</div>
@@ -368,6 +415,7 @@ async function renderSmartReview(el) {
   $('#revConfirm').onclick = async () => { const r = await api('/review/bulk', { method: 'POST', body: { items: items() } }); toast(`${r.updated} confirmados`); REV.sel.clear(); renderSmartReview(el); };
   $('#revAccept')?.addEventListener('click', async () => { const r = await api('/review/accept-high', { method: 'POST' }); toast(`${r.accepted} clasificaciones aceptadas. Puedes cambiarlas cuando quieras.`); renderSmartReview(el); });
   $('#revRe').onclick = async () => { const r = await api('/review/reclassify', { method: 'POST' }); toast(r.changed ? `${r.changed} movimientos reclasificados` : 'No hay cambios'); renderSmartReview(el); };
+  paintPiggyCard($('#pgCard'));
   el.querySelectorAll('[data-join],[data-nojoin]').forEach((b) => (b.onclick = async () => {
     const [expenseId, incomeId] = (b.dataset.join || b.dataset.nojoin).split('|');
     if (b.dataset.join) { await api('/review/own-transfer', { method: 'POST', body: { expenseId, incomeId } }); toast('Unidos como traspaso entre tus cuentas'); await loadAccounts(); }

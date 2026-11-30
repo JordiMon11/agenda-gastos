@@ -1,10 +1,10 @@
 /* Agenda de Gastos · importar movimientos desde el extracto del banco (CSV, Excel, PDF, OFX, CAMT.053, Norma 43 y fotos) */
 (() => {
   const IMP = { tab: 'importar', step: 'pick', accountId: '', file: null, an: null, rows: [], filter: 'all', q: '', sort: 'date', dir: -1, shown: 200, result: null, mapping: null, cfg: null };
-  const TYPES = { expense: 'Gasto', card: 'Pago con tarjeta', bill: 'Recibo', subscription: 'Suscripción', fee: 'Comisión', cash_withdrawal: 'Retirada efectivo', transfer_out: 'Transferencia a otra persona', card_settlement: 'Pago de tarjeta de crédito', income: 'Ingreso', refund: 'Devolución', cash_deposit: 'Ingreso efectivo', transfer: 'Traspaso entre mis cuentas' };
-  const OUT = ['expense', 'card', 'bill', 'subscription', 'fee', 'cash_withdrawal', 'transfer_out', 'card_settlement', 'transfer'];
+  const TYPES = { expense: 'Gasto', card: 'Pago con tarjeta', bill: 'Recibo', subscription: 'Suscripción', fee: 'Comisión', cash_withdrawal: 'Retirada efectivo', transfer_out: 'Transferencia a otra persona', card_settlement: 'Pago de tarjeta de crédito', income: 'Ingreso', refund: 'Devolución', cash_deposit: 'Ingreso efectivo', transfer: 'Traspaso entre mis cuentas', piggy: 'Hucha (aportación o retirada)' };
+  const OUT = ['expense', 'card', 'bill', 'subscription', 'fee', 'cash_withdrawal', 'transfer_out', 'card_settlement', 'transfer', 'piggy'];
   const CP_TYPES = ['transfer', 'cash_withdrawal', 'cash_deposit', 'card_settlement'];
-  const IN = ['income', 'refund', 'cash_deposit', 'transfer'];
+  const IN = ['income', 'refund', 'cash_deposit', 'transfer', 'piggy'];
   const STATUS = { new: ['Nuevo', 'ok'], possible: ['¿Duplicado?', 'warn'], duplicate: ['Ya importado', ''], review: ['Revisar', 'primary'] };
   const ACCEPT = '.csv,.txt,.tsv,.xls,.xlsx,.pdf,.ofx,.qfx,.xml,.n43,.aeb,.q43,.html,.htm,image/jpeg,image/png,image/webp';
   const dmyTxt = (s) => (s ? s.split('-').reverse().join('/') : '—');
@@ -97,6 +97,7 @@
       return analyze({ text });
     }
     IMP.an = an;
+    IMP.piggies = await api('/savings').catch(() => []);
     if (an.needsMapping) { IMP.step = 'mapping'; IMP.mapping = { ...(an.mapping || {}) }; return route(); }
     IMP.data = extra.text !== undefined ? null : IMP.data;
     IMP.rows = an.rows.map((r) => ({ ...r, orig: { categoryId: r.categoryId, type: r.type }, dupAction: r.status === 'possible' || r.status === 'duplicate' ? 'skip' : null }));
@@ -173,7 +174,7 @@
   const isOut = (r) => r.amount < 0;
   const willImport = (r) => r.selected || r.dupAction === 'link';
   function catOptions(r) {
-    if (r.type === 'transfer' || (r.amount > 0 && r.type !== 'refund')) return '';
+    if (r.type === 'transfer' || r.type === 'piggy' || (r.amount > 0 && r.type !== 'refund')) return '';
     const sug = r.suggestedCategory && !cats.some((c) => c.name.toLowerCase() === r.suggestedCategory.toLowerCase()) ? `<option value="new:${esc(r.suggestedCategory)}" ${r.categoryId === 'new:' + r.suggestedCategory ? 'selected' : ''}>+ Crear «${esc(r.suggestedCategory)}»</option>` : '';
     return `<select data-f="categoryId"><option value="">Sin categoría</option>${sug}${cats.map((c) => `<option value="${c.id}" ${c.id === r.categoryId ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>`;
   }
@@ -182,6 +183,13 @@
     const needsCp = CP_TYPES.includes(r.type);
     const newCredit = r.type === 'card_settlement' && !accs.some((a) => a.type === 'credito') ? `<option value="new:credito" ${r.counterpartId === 'new:credito' ? 'selected' : ''}>→ Nueva cuenta «Tarjeta de crédito»</option>` : '';
     const cp = needsCp ? `<select data-f="counterpartId" class="imp-cp"><option value="">${r.type === 'transfer' ? 'A otra persona / externa' : r.type === 'card_settlement' ? 'Contarlo como gasto' : 'Sin cuenta de efectivo'}</option>${newCredit}${accs.filter((a) => a.id !== IMP.accountId).map((a) => `<option value="${a.id}" ${a.id === r.counterpartId ? 'selected' : ''}>${isOut(r) ? '→ ' : '← '}${esc(a.name)}</option>`).join('')}</select>` : '';
+    // Movimiento de hucha: de qué hucha es (la app lo propone por el nombre; se puede cambiar)
+    const pg = r.type === 'piggy' ? (() => {
+      const cur = r.piggy?.savingId || (r.piggy?.create ? 'new:' + r.piggy.create : '');
+      const list = IMP.piggies || [];
+      const extra = r.piggy?.create && !list.some((p) => p.name.toLowerCase() === r.piggy.create.toLowerCase()) ? `<option value="new:${esc(r.piggy.create)}" selected>+ Nueva hucha «${esc(r.piggy.create)}»</option>` : '';
+      return `<select data-f="piggy" class="imp-cp">${extra}${list.map((p) => `<option value="${p.id}" ${p.id === cur ? 'selected' : ''}>${isOut(r) ? '→ ' : '← '}${esc(p.name)}</option>`).join('')}<option value="ask">+ Otra hucha nueva…</option></select>`;
+    })() : '';
     const dup = r.status === 'possible' || r.status === 'duplicate'
       ? `<select data-f="dupAction" class="imp-dup"><option value="skip" ${r.dupAction === 'skip' ? 'selected' : ''}>No importar</option>${r.status === 'possible' ? `<option value="link" ${r.dupAction === 'link' ? 'selected' : ''}>Es el mismo: vincular</option>` : ''}<option value="import" ${r.dupAction === 'import' ? 'selected' : ''}>Importar igualmente</option></select>` : '';
     const [st, cls] = STATUS[r.status] || STATUS.new;
@@ -192,7 +200,7 @@
       <td class="imp-desc"><input data-f="description" value="${esc(r.description)}" maxlength="300">
         <small>${r.merchant ? `${ic('store', 'sm')}${esc(r.merchant)}` : ''}${r.subcategory ? ` · ${esc(r.subcategory)}` : ''}${r.notes.length ? ` · ${esc(r.notes.join(' · '))}` : ''}${r.dupOf ? ` <span class="muted">(${esc(r.dupOf.name)} · ${dmyTxt(r.dupOf.date)} · ${eur(Math.abs(r.dupOf.amount))})</span>` : ''}</small></td>
       <td>${catOptions(r)}</td>
-      <td><select data-f="type">${types}</select>${cp}</td>
+      <td><select data-f="type">${types}</select>${cp}${pg}</td>
       <td class="num nowrap">${signed(r.amount)}</td>
       <td><span class="badge ${cls}">${st}</span>${dup}</td>
       <td class="num"><span class="conf ${conf >= 85 ? 'conf-alta' : conf >= 60 ? 'conf-media' : 'conf-baja'}" title="${esc(r.rule || r.reason || '')}">${conf}%</span></td>
@@ -209,7 +217,7 @@
   function summary() {
     const R = IMP.rows;
     const sel = R.filter((r) => r.selected);
-    const tr = (r) => ['transfer', 'cash_withdrawal', 'cash_deposit'].includes(r.type) && r.counterpartId;
+    const tr = (r) => r.type === 'piggy' || (['transfer', 'cash_withdrawal', 'cash_deposit'].includes(r.type) && r.counterpartId);
     return {
       total: R.length, fresh: R.filter((r) => r.status === 'new').length, dup: R.filter((r) => r.status === 'possible' || r.status === 'duplicate').length, review: R.filter((r) => r.status === 'review').length,
       // Las devoluciones restan de los gastos (igual que en el resto de la app)
@@ -275,7 +283,14 @@
     if (f === 'selected') { r.selected = e.target.checked; if (r.dupAction) r.dupAction = r.selected ? 'import' : 'skip'; }
     else if (f === 'dupAction') { r.dupAction = e.target.value; r.selected = r.dupAction === 'import'; }
     else if (f === 'date') { r.date = e.target.value; if (D_OK(r.date) && r.error?.startsWith('Fecha')) { r.error = ''; r.notes = r.notes.filter((n) => !n.startsWith('Fecha')); r.selected = true; } }
-    else if (f === 'type') { r.type = e.target.value; r.edited = true; if (!CP_TYPES.includes(r.type)) r.counterpartId = null; }
+    else if (f === 'type') { r.type = e.target.value; r.edited = true; if (!CP_TYPES.includes(r.type)) r.counterpartId = null; if (r.type === 'piggy' && !r.piggy) r.piggy = { create: 'Hucha sin identificar', name: 'Hucha sin identificar', confidence: 1 }; }
+    else if (f === 'piggy') {
+      let v = e.target.value;
+      if (v === 'ask') { const n = (prompt('Nombre de la hucha nueva:') || '').trim(); if (!n) { e.target.value = r.piggy?.savingId || 'new:' + (r.piggy?.create || ''); return; } v = 'new:' + n.slice(0, 60); }
+      r.piggy = v.startsWith('new:') ? { create: v.slice(4), name: v.slice(4), confidence: 1, how: 'Elegida por ti' } : { savingId: v, name: (IMP.piggies || []).find((p) => p.id === v)?.name || '', confidence: 1, how: 'Elegida por ti' };
+      r.edited = true;
+      const nr = document.createElement('tbody'); nr.innerHTML = rowHtml(r); hydrate(nr); tr.replaceWith(nr.firstElementChild); paintSummary(); return;
+    }
     else { r[f] = e.target.value || null; if (f === 'categoryId') r.edited = true; }
     if (f === 'description') r.description = e.target.value;
     if (['type', 'selected', 'dupAction', 'date'].includes(f)) { const nr = document.createElement('tbody'); nr.innerHTML = rowHtml(r); hydrate(nr); tr.replaceWith(nr.firstElementChild); }
@@ -318,6 +333,7 @@
       <div class="imp-done">${ic('circle-check')}<div><h3>Importación completada</h3><p class="muted">Ya aparece en el panel, el calendario, los presupuestos, los informes y las previsiones.</p></div></div>
       <div class="summary-strip"><div><small>Importados</small><b>${r.imported}</b></div><div><small>Ingresos</small><b class="pos">${r.incomes} · ${eur(r.incomeTotal)}</b></div><div><small>Gastos</small><b class="neg">${r.expenses} · ${eur(r.expenseTotal)}</b></div><div><small>Transferencias</small><b>${r.transfers}</b></div><div><small>Duplicados omitidos</small><b>${r.duplicatesSkipped}</b></div><div><small>Excluidos</small><b>${r.excluded}</b></div><div><small>Errores</small><b>${r.errors.length}</b></div></div>
       ${r.errors.length ? `<div class="notice danger">${ic('circle-alert', 'sm')}<span>${r.errors.slice(0, 8).map((e) => `Línea ${esc(e.line ?? '?')}: ${esc(e.error)}`).join('<br>')}</span></div>` : ''}
+      ${r.piggyMoves ? `<div class="notice ok" style="margin-top:10px">${ic('piggy-bank', 'sm')}<span>${r.piggyMoves} movimiento${r.piggyMoves === 1 ? '' : 's'} de huchas: el dinero se ha pasado a su hucha y no cuenta como gasto ni ingreso.${r.newPiggies.length ? ` Huchas nuevas: ${r.newPiggies.map(esc).join(', ')}.` : ''}${r.piggiesNowSeparate.length ? ` ${r.piggiesNowSeparate.map(esc).join(', ')} pasa${r.piggiesNowSeparate.length === 1 ? '' : 'n'} a contarse aparte, porque el banco ya descuenta ese dinero de la cuenta.` : ''} Si alguno no es correcto, cámbialo en <a href="#/revision">Revisión</a>.</span></div>` : ''}
       ${r.newCategories.length ? `<div class="notice ok" style="margin-top:10px">${ic('tag', 'sm')}<span>Categorías nuevas: ${r.newCategories.map(esc).join(', ')}</span></div>` : ''}
       ${r.recurringSuggestions.length ? `<div class="mini-label" style="margin-top:16px">Parecen pagos fijos: añádelos para recibir avisos</div><div class="list">${r.recurringSuggestions.map((s, i) => `<div class="li"><span class="ichip sm">${ic('repeat', 'sm')}</span><div style="flex:1;min-width:0"><b>${esc(s.name)}</b><small class="muted" style="display:block">${eur(s.amount)} cada mes · ${s.count} cargos, el último el ${dmyTxt(s.lastDate)}</small></div><button class="btn sm" data-rec="${i}">Crear pago fijo</button></div>`).join('')}</div>` : ''}
       <div class="imp-actions"><a class="btn" href="#/gastos">Ver gastos</a><button class="btn" id="doneHist">${ic('history', 'sm')}Historial</button><button class="btn primary" id="doneMore">${ic('upload', 'sm')}Importar otro archivo</button></div>

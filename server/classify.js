@@ -55,6 +55,7 @@ const TYPES = {
   refund: { label: 'Devolución', sign: 1 },
   cash_deposit: { label: 'Ingreso de efectivo', sign: 1 },
   transfer: { label: 'Transferencia entre mis cuentas', sign: 0 },
+  piggy: { label: 'Movimiento de hucha', sign: 0 },
 };
 const U = (s) => ' ' + up(s).replace(/[^A-Z0-9&%+]+/g, ' ').replace(/\s+/g, ' ').trim() + ' ';
 const has = (txt, re) => re.test(txt);
@@ -66,6 +67,8 @@ function typeOf(description, amount, kindHint = '') {
   if (out && has(t, / REINTEGRO| RETIRADA( DE)? EFECTIVO| RETIRADA CAJERO| DISPOSICION( DE)? EFECTIVO| CAJERO | ATM /)) return 'cash_withdrawal';
   if (!out && has(t, / INGRESO( EN)? EFECTIVO| INGRESO( EN)? CAJERO| IMPOSICION| DEPOSITO EFECTIVO/)) return 'cash_deposit';
   if (!out && has(t, / DEVOLUCION| REEMBOLSO| ANULACION| RETROCESION| REFUND | ABONO COMPRA/)) return 'refund';
+  // Dinero que va a una hucha o vuelve de ella (Imagin, BBVA, ING, Openbank, Revolut…)
+  if (has(t, / HUCHAS? | APARTADOS? | ESPACIOS? DE AHORRO| BOLSILLOS? | COFRE | VAULT | POCKET | META DE AHORRO| OBJETIVO DE AHORRO| REDONDEO| ROUND ?UP /)) return 'piggy';
   if (has(t, / TRASPASO| TRANSFERENCIA (ENTRE CUENTAS|PROPIA|INTERNA)| ENTRE MIS CUENTAS| CUENTA PROPIA| A CUENTA (DE )?AHORRO| DESDE CUENTA| A HUCHA| DE HUCHA| HUCHA | ESPACIO (DE )?AHORRO| APORTACION (A )?(OBJETIVO|HUCHA)/)) return 'transfer';
   if (out) {
     if (has(t, / BIZUM (ENVIADO|A) | TRANSFERENCIA (A FAVOR DE|EMITIDA|A) | TRANSF (EMITIDA|A FAVOR)| TRF (A|EMITIDA) /)) return 'transfer_out';

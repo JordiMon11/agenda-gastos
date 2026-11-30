@@ -113,6 +113,7 @@ router.get('/accounts/:id/movements', h(async (req, res) => {
   const detail = (m) => {
     if (m.kind === 'expense') { const e = db.expenses.find((x) => x.id === m.id); return { name: e.name, category: catInfo(req.user.id, e.categoryId) }; }
     if (m.kind === 'income') return { name: db.incomes.find((x) => x.id === m.id).name };
+    if (m.kind === 'piggy') { const sm = db.savingMoves.find((x) => x.id === m.id); const sv = db.savings.find((x) => x.id === sm?.savingId); return { name: `${m.amount < 0 ? 'A la hucha' : 'Desde la hucha'} «${sv?.name || '?'}»`, note: sm?.note }; }
     const t = db.transfers.find((x) => x.id === m.id);
     if (m.kind === 'adjust') return { name: t.note || 'Ajuste de saldo' };
     const other = db.accounts.find((x) => x.id === (m.amount < 0 ? t.toId : t.fromId));

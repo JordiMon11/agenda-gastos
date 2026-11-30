@@ -115,6 +115,7 @@ app.use('/api', planning.router);
 app.use('/api', imports.router);
 app.use('/api', classifier.router);
 app.use('/api', openbanking.router);
+app.use('/api', require('./huchas').router);
 
 // ---------- Categorías ----------
 const mine = (list, req) => list.filter((x) => x.userId === req.user.id);

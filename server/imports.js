@@ -11,6 +11,7 @@ const L = require('./ledger');
 const R = require('./recurrence');
 const St = require('./statements');
 const C = require('./classify');
+const H = require('./huchas');
 const { HttpError } = require('./auth');
 
 const MAX_MB = Math.max(1, Math.min(50, Number(process.env.IMPORT_MAX_MB) || 10));
@@ -56,7 +57,7 @@ function fingerprints(userId, accountId, rows) {
 }
 function knownFingerprints(uid) {
   const s = new Set();
-  for (const k of ['expenses', 'incomes', 'transfers']) for (const x of of(db[k], uid)) if (x.fingerprint) s.add(x.fingerprint);
+  for (const k of ['expenses', 'incomes', 'transfers', 'savingMoves']) for (const x of of(db[k], uid)) if (x.fingerprint) s.add(x.fingerprint);
   return s;
 }
 
@@ -142,6 +143,18 @@ function analyzeRows(user, account, parsed) {
       }
       row.counterpartId = best?.id || null;
     }
+    // Huchas: si el banco da la hucha como cuenta aparte (con su IBAN) es un traspaso; si no, se busca la hucha por su nombre
+    if (row.type === 'piggy') {
+      const U = ` ${St.norm(r.description)} `;
+      const acc = accs.find((a) => St.norm(a.name).split(' ').filter((w) => w.length > 3 && !['hucha', 'ahorro'].includes(w) && U.includes(` ${w} `)).length >= 1 && a.type === 'ahorro');
+      if (acc) { row.type = 'transfer'; row.counterpartId = acc.id; }
+      else {
+        const pm = H.matchPiggy(user, r.description, account.id);
+        row.piggy = pm;
+        row.notes.push(`${r.amount < 0 ? 'Aportación a' : 'Retirada de'} la hucha «${pm.name}»${pm.create ? ' (nueva)' : ''}: no cuenta como gasto ni ingreso`);
+        if (pm.confidence < 0.85) { row.review = 'review'; row.notes.push(pm.how); }
+      }
+    }
     if (row.type === 'cash_withdrawal' || row.type === 'cash_deposit') row.counterpartId = cashAcc?.id || null;
     // Pago de la tarjeta de crédito: es dinero que pasa a la tarjeta (las compras ya se apuntan al importar su extracto)
     if (row.type === 'card_settlement') { row.counterpartId = creditAcc?.id || 'new:credito'; row.notes.push(creditAcc ? `Pago a «${creditAcc.name}»: no cuenta como gasto` : 'Se creará la cuenta «Tarjeta de crédito» para no contar dos veces las compras'); }
@@ -178,7 +191,7 @@ function analyzeRows(user, account, parsed) {
     if (ignored.has(row.fp)) { row.status = 'review'; row.selected = false; row.notes.push('La última vez decidiste no importarlo'); }
     else if (row.type === 'transfer' && !row.counterpartId) { row.status = 'review'; row.notes.push('Elige la otra cuenta si es un traspaso entre tus cuentas'); }
     else if (r.signGuessed) { row.status = 'review'; row.notes.push('Comprueba si es cargo o abono'); }
-    else if (r.amount < 0 && !row.categoryId && !row.suggestedCategory && !['transfer', 'cash_withdrawal', 'card_settlement'].includes(row.type)) row.status = 'review';
+    else if (r.amount < 0 && !row.categoryId && !row.suggestedCategory && !['transfer', 'cash_withdrawal', 'card_settlement', 'piggy'].includes(row.type)) row.status = 'review';
     else if (row.review === 'review' && row.status === 'new') row.notes.push('Clasificación dudosa: revísala');
     // ¿El mismo importe en sentido contrario en otra cuenta tuya? Puede ser un traspaso entre tus cuentas
     if (['expense', 'transfer_out', 'income'].includes(row.type) && !row.dupOf) {
@@ -255,7 +268,20 @@ async function commitImport(user, b) {
   const known = knownFingerprints(user.id);
   const importId = store.id();
   const now = new Date().toISOString();
-  const created = { expenses: [], incomes: [], transfers: [], categories: [], accounts: [] };
+  const created = { expenses: [], incomes: [], transfers: [], categories: [], accounts: [], savings: [], savingMoves: [] };
+  const piggyUndo = [];
+  const piggyConverted = new Set();
+  const piggyFor = (r) => {
+    let s = r.piggy?.savingId && db.savings.find((x) => x.id === r.piggy.savingId && x.userId === user.id);
+    if (!s) s = created.savings.find((x) => St.norm(x.name) === St.norm(r.piggy?.create || r.piggy?.name || 'Hucha sin identificar'));
+    if (!s) {
+      const n = H.newPiggy(user, String(r.piggy?.create || r.piggy?.name || 'Hucha sin identificar'), account.id, { createdByImport: importId });
+      s = n.saving;
+      if (n.created) created.savings.push(s);
+    }
+    if (!created.savings.includes(s)) { const l = H.linkToAccount(s, account.id); piggyUndo.push(l.undo); if (l.converted) piggyConverted.add(s.name); }
+    return s;
+  };
   // Cuenta de la tarjeta de crédito (si hay pagos de tarjeta y no existe, se crea una)
   let creditId = of(db.accounts, user.id).find((a) => a.type === 'credito')?.id || null;
   const creditFor = () => {
@@ -325,6 +351,15 @@ async function commitImport(user, b) {
     const edited = !!r.learn || !!r.edited;
     const review = edited ? 'confirmed' : ['auto', 'review', 'pending', 'confirmed'].includes(r.review) ? r.review : 'pending';
     const cls = { merchant, subcategory: String(r.subcategory || '').slice(0, 40), rule: edited ? 'Elegida por ti al importar' : String(r.rule || '').slice(0, 120), source: edited ? 'manual' : String(r.source || '').slice(0, 20), confidence: edited ? 1 : Math.max(0, Math.min(1, Number(r.confidence) || 0)) };
+    if (type === 'piggy') {
+      const saving = piggyFor(r);
+      const conf = edited ? 1 : Math.max(0, Math.min(1, Number(r.piggy?.confidence) || 0));
+      const m = H.bankMove(user, { saving, accountId: account.id, amount, date, description, match: { how: edited ? 'Elegida por ti al importar' : r.piggy?.how || '', confidence: conf }, review: edited ? 'confirmed' : undefined, base });
+      created.savingMoves.push(m);
+      items.push({ kind: 'piggy', id: m.id, hash: recHash(m) });
+      transfersCount++;
+      continue;
+    }
     if (['transfer', 'cash_withdrawal', 'cash_deposit', 'card_settlement'].includes(type) && counterpart) {
       const t = { id: store.id(), userId: user.id, type: 'transfer', fromId: amount < 0 ? account.id : counterpart, toId: amount < 0 ? counterpart : account.id, amount: round(Math.abs(amount)), date, note: description.slice(0, 200), ...base };
       created.transfers.push(t);
@@ -382,7 +417,7 @@ async function commitImport(user, b) {
     learned.push({ key, match: 'merchant', pattern: key, categoryId: categoryId || null, type: TYPE_KEYS.includes(r.type) ? r.type : null });
   }
 
-  const imported = created.expenses.length + created.incomes.length + created.transfers.length;
+  const imported = created.expenses.length + created.incomes.length + created.transfers.length + created.savingMoves.length;
 
   // Saldo real según el banco: el último saldo del extracto (o el que trae el OFX/CAMT) pasa a ser la referencia de la cuenta
   let bankBalance = null;
@@ -405,7 +440,7 @@ async function commitImport(user, b) {
   };
 
   // Guardado «todo o nada»: si algo falla, se deshace en memoria y no queda nada a medias
-  const snapshot = { accounts: db.accounts.length, expenses: db.expenses.length, incomes: db.incomes.length, transfers: db.transfers.length, categories: db.categories.length, imports: db.imports.length, rules: structuredClone(of(db.importRules, user.id)) };
+  const snapshot = { savings: db.savings.length, savingMoves: db.savingMoves.length, accounts: db.accounts.length, expenses: db.expenses.length, incomes: db.incomes.length, transfers: db.transfers.length, categories: db.categories.length, imports: db.imports.length, rules: structuredClone(of(db.importRules, user.id)) };
   const paidBackup = paidMarks.map(({ rec }) => ({ rec, paid: [...(rec.paid || [])], lastPaidMonth: rec.lastPaidMonth }));
   try {
     db.categories.push(...created.categories);
@@ -414,6 +449,8 @@ async function commitImport(user, b) {
     db.expenses.push(...created.expenses);
     db.incomes.push(...created.incomes);
     db.transfers.push(...created.transfers);
+    db.savings.push(...created.savings);
+    db.savingMoves.push(...created.savingMoves);
     for (const { ex, fp } of linked) ex.fingerprint = fp;
     for (const { rec, due } of paidMarks) R.markPaid(rec, D.parse(due));
     for (const l of learned) {
@@ -426,6 +463,8 @@ async function commitImport(user, b) {
   } catch (e) {
     db.accounts.length = snapshot.accounts; account.bank = prevBank || undefined;
     db.expenses.length = snapshot.expenses; db.incomes.length = snapshot.incomes; db.transfers.length = snapshot.transfers;
+    db.savings.length = snapshot.savings; db.savingMoves.length = snapshot.savingMoves;
+    for (const u of piggyUndo) u();
     db.categories.length = snapshot.categories; db.imports.length = snapshot.imports;
     db.importRules = [...db.importRules.filter((x) => x.userId !== user.id), ...snapshot.rules];
     for (const { ex } of linked) delete ex.fingerprint;
@@ -437,7 +476,8 @@ async function commitImport(user, b) {
   return {
     id: importId, imported, incomes: created.incomes.length, expenses: created.expenses.length, transfers: transfersCount,
     incomeTotal: record.incomeTotal, expenseTotal: record.expenseTotal, duplicatesSkipped: dupSkipped, excluded, errors, linked: linked.length,
-    newCategories: created.categories.map((c) => c.name), newAccounts: created.accounts.map((a) => a.name), bankBalance, rulesLearned: learned.length, recurringSuggestions: recurringSuggestions(user, created.expenses),
+    newCategories: created.categories.map((c) => c.name), newAccounts: created.accounts.map((a) => a.name),
+    piggyMoves: created.savingMoves.length, newPiggies: created.savings.map((s) => s.name), piggiesNowSeparate: [...piggyConverted], bankBalance, rulesLearned: learned.length, recurringSuggestions: recurringSuggestions(user, created.expenses),
     importId, connectionId: b.connectionId || null,
   };
 }
@@ -480,7 +520,7 @@ function findImport(req) {
   if (!i) throw new HttpError(404, 'Importación no encontrada');
   return i;
 }
-const COLL = { expense: 'expenses', income: 'incomes', transfer: 'transfers' };
+const COLL = { expense: 'expenses', income: 'incomes', transfer: 'transfers', piggy: 'savingMoves' };
 function itemState(it, uid) {
   const x = db[COLL[it.kind]].find((y) => y.id === it.id && y.userId === uid);
   if (it.linked) return { x, state: x ? 'vinculado' : 'eliminado' };
@@ -496,8 +536,8 @@ router.get('/imports/:id', (req, res) => {
     if (!x) return { kind: it.kind, id: it.id, state };
     return {
       kind: it.kind, id: x.id, state, date: x.date,
-      name: it.kind === 'transfer' ? `${accName(x.fromId)} → ${accName(x.toId)}` : x.name,
-      amount: it.kind === 'expense' ? -x.amount : x.amount, category: it.kind === 'expense' ? cats.find((c) => c.id === x.categoryId)?.name || '' : '',
+      name: it.kind === 'transfer' ? `${accName(x.fromId)} → ${accName(x.toId)}` : it.kind === 'piggy' ? `${x.type === 'in' ? 'A la hucha' : 'Desde la hucha'} «${db.savings.find((s) => s.id === x.savingId)?.name || '?'}»` : x.name,
+      amount: it.kind === 'expense' || (it.kind === 'piggy' && x.type === 'in') ? -x.amount : x.amount, category: it.kind === 'expense' ? cats.find((c) => c.id === x.categoryId)?.name || '' : '',
     };
   });
   const canRevert = imp.status === 'completada' && movements.every((m) => m.state !== 'modificado');
@@ -528,6 +568,10 @@ router.post('/imports/:id/revert', h(async (req, res) => {
     if (s.it.kind === 'expense') for (const r of db.receipts) if (r.expenseId === s.x.id) r.expenseId = null;
     removed++;
   }
+  // Las huchas que creó esta importación y se han quedado sin movimientos se quitan
+  for (const s of db.savings.filter((x) => x.userId === req.user.id && x.createdByImport === imp.id)) {
+    if (!db.savingMoves.some((m) => m.savingId === s.id)) db.savings.splice(db.savings.indexOf(s), 1);
+  }
   const now = new Date().toISOString();
   imp.status = 'revertida';
   imp.revertedAt = now;
@@ -553,4 +597,4 @@ router.delete('/imports-rules/:id', h(async (req, res) => {
   res.json({ ok: true });
 }));
 
-module.exports = { router, analyzeRows, commitImport, fingerprints, MAX_MB, JSON_LIMIT, COLL: { expense: 'expenses', income: 'incomes', transfer: 'transfers' } };
+module.exports = { router, analyzeRows, commitImport, fingerprints, MAX_MB, JSON_LIMIT, COLL };

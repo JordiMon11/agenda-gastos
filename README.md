@@ -235,6 +235,22 @@ Además, puedes:
 - **Aparte**: sí se suma.
 - Las huchas antiguas que no lo indican se tratan como dentro de la cuenta principal, para que nunca se cuente dos veces el mismo dinero.
 
+**Huchas del banco** (Imagin, BBVA, ING, Openbank, Revolut…): cuando el banco trae un movimiento como «TRASPASO A HUCHA VIAJE» o «RETIRADA HUCHA COCHE»:
+
+- No cuenta como gasto ni como ingreso: es dinero que pasa entre tu cuenta y una hucha.
+- La app busca la hucha **por su nombre** (sin importar mayúsculas ni tildes). Si no existe, la crea con el nombre que pone el banco. Si el banco no dice el nombre y solo tienes una hucha en esa cuenta, usa esa y te pide revisarlo; si no, la deja en «Hucha sin identificar» para que elijas.
+- Si sale de la cuenta es una **aportación** a la hucha; si vuelve a la cuenta, una **retirada**.
+- Como el banco ya descuenta ese dinero de la cuenta, la hucha pasa a contarse **aparte**: el total no cambia y nada se cuenta dos veces.
+- Si el banco la da como cuenta aparte, con su propio IBAN, se trata como un traspaso entre tus cuentas.
+
+En *Movimientos → Revisión → Huchas y tu banco* puedes:
+
+- **cambiar la hucha** (el dinero pasa a la correcta);
+- pulsar **«No era de una hucha»**: el dinero vuelve y queda como gasto o ingreso normal de la cuenta;
+- **enlazar** gastos o ingresos antiguos que en realidad eran de una hucha.
+
+Revertir una importación también devuelve el dinero y quita las huchas que creó.
+
 **Traspasos:** los traspasos entre tus cuentas y los pagos de la tarjeta de crédito no cuentan como gasto ni como ingreso. Si la app no está segura de que las dos cuentas son tuyas, te pide confirmación.
 
 ## Conexión con bancos (Open Banking, solo lectura)

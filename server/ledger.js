@@ -58,6 +58,11 @@ function movements(user) {
       out.push({ kind: 'transfer', id: t.id, date: t.date, createdAt: t.createdAt || '', accountId: t.toId, amount: t.amount, always: true });
     }
   }
+  // Dinero que el banco pasa a una hucha (sale de la cuenta) o que vuelve de ella (entra en la cuenta)
+  for (const m of of(db.savingMoves, user.id)) {
+    if (!m.fromBank || !m.accountId || !accIds.has(m.accountId)) continue;
+    out.push({ kind: 'piggy', id: m.id, date: m.date, createdAt: m.createdAt || '', accountId: m.accountId, amount: m.type === 'in' ? -m.amount : m.amount });
+  }
   return out;
 }
 // El saldo inicial es el que había en balanceDate: solo cuentan los movimientos posteriores
@@ -217,7 +222,7 @@ function piggyBanks(user) {
     const balance = sum(of(db.savingMoves, user.id).filter((m) => m.savingId === s.id), (m) => (m.type === 'in' ? m.amount : -m.amount));
     const location = s.location === 'separada' ? 'separada' : 'virtual';
     const accountId = location === 'virtual' ? (db.accounts.some((a) => a.id === s.accountId && a.userId === user.id) ? s.accountId : def) : null;
-    return { id: s.id, name: s.name, goal: s.goal, color: s.color, icon: s.icon, balance, location, accountId, assigned: location === 'separada' || !!s.accountId };
+    return { id: s.id, name: s.name, goal: s.goal, color: s.color, icon: s.icon, balance, location, accountId, linkedAccountId: s.linkedAccountId || null, assigned: location === 'separada' || !!s.accountId };
   });
 }
 function wealth(user, accounts = accountBalances(user)) {
