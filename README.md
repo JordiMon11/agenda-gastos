@@ -238,7 +238,7 @@ Además, puedes:
 **Huchas del banco** (Imagin, BBVA, ING, Openbank, Revolut…): cuando el banco trae un movimiento como «TRASPASO A HUCHA VIAJE» o «RETIRADA HUCHA COCHE»:
 
 - No cuenta como gasto ni como ingreso: es dinero que pasa entre tu cuenta y una hucha.
-- La app busca la hucha **por su nombre** (sin importar mayúsculas ni tildes). Si no existe, la crea con el nombre que pone el banco. Si el banco no dice el nombre y solo tienes una hucha en esa cuenta, usa esa y te pide revisarlo; si no, la deja en «Hucha sin identificar» para que elijas.
+- La app busca la hucha **por su nombre** (sin importar mayúsculas ni tildes). Si no existe, la crea con el nombre que pone el banco. Si el banco **no dice el nombre** (Imagin pone «Transfer.hucha.digi» o «Retirada de la hucha DIGI»; «digi» es un código del banco, no el nombre): usa la única hucha de esa cuenta; si no tienes ninguna, crea «Hucha de Imagin» para que le pongas su nombre (por ejemplo, Vacaciones); y si tienes varias, la deja en «Hucha sin identificar» para que elijas. **Lo que eliges se recuerda**: los siguientes movimientos con ese texto van solos a esa hucha.
 - Si sale de la cuenta es una **aportación** a la hucha; si vuelve a la cuenta, una **retirada**.
 - Como el banco ya descuenta ese dinero de la cuenta, la hucha pasa a contarse **aparte**: el total no cambia y nada se cuenta dos veces.
 - Si el banco la da como cuenta aparte, con su propio IBAN, se trata como un traspaso entre tus cuentas.

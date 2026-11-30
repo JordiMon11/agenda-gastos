@@ -24,7 +24,19 @@ const norm = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toL
 const PIGGY_RE = /\b(hucha|huchas|apartado|apartados|espacio de ahorro|espacios|bolsillo|bolsillos|cofre|vault|pocket|meta de ahorro|objetivo de ahorro|redondeo|round ?up|savings goal)\b/;
 const isPiggyText = (desc) => PIGGY_RE.test(norm(desc));
 // Palabras que no sirven para distinguir una hucha de otra
-const GENERIC = new Set(['hucha', 'huchas', 'apartado', 'apartados', 'espacio', 'espacios', 'ahorro', 'ahorros', 'bolsillo', 'cofre', 'meta', 'objetivo', 'mi', 'mis', 'para', 'de', 'del', 'la', 'el', 'los', 'las', 'a', 'al', 'en', 'traspaso', 'transferencia', 'aportacion', 'retirada', 'desde', 'hacia', 'con', 'por', 'ref', 'concepto', 'imagin', 'savings', 'vault', 'pocket', 'goal']);
+const GENERIC = new Set(['hucha', 'huchas', 'apartado', 'apartados', 'espacio', 'espacios', 'ahorro', 'ahorros', 'bolsillo', 'cofre', 'meta', 'objetivo', 'mi', 'mis', 'para', 'de', 'del', 'la', 'el', 'los', 'las', 'a', 'al', 'en', 'traspaso', 'transferencia', 'aportacion', 'retirada', 'desde', 'hacia', 'con', 'por', 'ref', 'concepto', 'imagin', 'savings', 'vault', 'pocket', 'goal',
+  // Códigos internos de los bancos que no son el nombre de la hucha («Transfer.hucha.digi» en Imagin)
+  'digi', 'digital', 'transfer', 'transf', 'trf', 'trans', 'movimiento', 'mov', 'operacion', 'app', 'online', 'auto', 'automatica', 'automatico', 'programada', 'periodica']);
+// Clave del texto del banco para recordar a qué hucha lo mandaste («transfer hucha digi»)
+const textKey = (desc) => norm(desc).replace(/\b\d+\b/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+const ruleKey = (accountId, desc) => `${accountId || ''}|${textKey(desc)}`;
+// Recuerda la hucha que eliges para un texto del banco: la próxima vez irá sola a esa hucha
+function learn(user, accountId, desc, savingId) {
+  if (!desc || !savingId) return;
+  user.piggyRules = { ...(user.piggyRules || {}), [ruleKey(accountId, desc)]: savingId };
+  const keys = Object.keys(user.piggyRules);
+  if (keys.length > 300) delete user.piggyRules[keys[0]];
+}
 const words = (s) => norm(s).split(' ').filter((w) => w.length >= 3 && !GENERIC.has(w) && !/^\d+$/.test(w));
 
 // Nombre de la hucha según el texto del banco: «TRASPASO A HUCHA VIAJE A JAPON REF 123» → «Viaje A Japon»
@@ -54,13 +66,27 @@ function matchPiggy(user, description, accountId) {
     if (score > bestScore) { best = { s, full }; bestScore = score; }
   }
   if (best) return { savingId: best.s.id, name: best.s.name, confidence: best.full ? 0.95 : 0.8, how: best.full ? 'El banco nombra esta hucha' : 'El nombre se parece al de esta hucha' };
+  // Lo que elegiste la última vez para este mismo texto del banco
+  const learned = user.piggyRules?.[ruleKey(accountId, description)];
+  const ls = learned && piggies.find((s) => s.id === learned);
+  if (ls) return { savingId: ls.id, name: ls.name, confidence: 0.92, how: 'Como elegiste la última vez para este texto del banco' };
   const fromBank = nameFromDescription(description);
   if (fromBank) return { savingId: null, create: fromBank, name: fromBank, confidence: 0.9, how: 'Hucha nueva con el nombre que pone el banco' };
-  // Sin nombre: si en esa cuenta solo hay una hucha (o solo tienes una), es esa, pero conviene revisarlo
-  const ofAccount = piggies.filter((s) => s.linkedAccountId === accountId || s.accountId === accountId);
-  const only = ofAccount.length === 1 ? ofAccount[0] : piggies.length === 1 ? piggies[0] : null;
-  if (only) return { savingId: only.id, name: only.name, confidence: 0.6, how: 'El banco no dice el nombre: es tu única hucha de esta cuenta' };
-  return { savingId: null, create: 'Hucha sin identificar', name: 'Hucha sin identificar', confidence: 0.3, how: 'El banco no dice de qué hucha es: elige cuál' };
+  // El banco no dice el nombre (Imagin pone «Transfer.hucha.digi»):
+  // - si esa cuenta ya tiene una sola hucha enlazada con el banco, es esa;
+  // - si solo tienes una hucha, o una sola apartada en esa cuenta, seguramente es esa (revísalo una vez);
+  // - si no tienes ninguna, se crea «Hucha de <banco>» para que le pongas su nombre.
+  const linked = piggies.filter((s) => s.linkedAccountId === accountId);
+  if (linked.length === 1) return { savingId: linked[0].id, name: linked[0].name, confidence: 0.9, how: 'Tu banco no dice el nombre: es la hucha de esta cuenta' };
+  const inAccount = piggies.filter((s) => s.accountId === accountId);
+  const only = !linked.length && (inAccount.length === 1 ? inAccount[0] : piggies.length === 1 ? piggies[0] : null);
+  if (only) return { savingId: only.id, name: only.name, confidence: 0.75, how: 'Tu banco no dice el nombre: es tu única hucha, confírmalo una vez' };
+  if (!piggies.length) {
+    const acc = db.accounts.find((a) => a.id === accountId);
+    const name = `Hucha de ${acc?.bankName || acc?.name || 'mi banco'}`.slice(0, 60);
+    return { savingId: null, create: name, name, confidence: 0.75, how: 'Tu banco no dice el nombre: ponle el nombre de tu hucha (por ejemplo, Vacaciones)' };
+  }
+  return { savingId: null, create: 'Hucha sin identificar', name: 'Hucha sin identificar', confidence: 0.3, how: 'Tu banco no dice de qué hucha es: elige cuál (se recordará)' };
 }
 
 const balanceOf = (savingId) => round(db.savingMoves.filter((m) => m.savingId === savingId).reduce((a, m) => a + (m.type === 'in' ? m.amount : -m.amount), 0));
@@ -138,7 +164,7 @@ router.get('/piggy/bank', (req, res) => {
     review: moves.filter((m) => m.review === 'review').map((m) => moveView(u, m)),
     recent: moves.slice(0, 30).map((m) => moveView(u, m)),
     candidates: candidates(u),
-    piggies: of(db.savings, u.id).map((s) => ({ id: s.id, name: s.name, balance: balanceOf(s.id), location: s.location || 'virtual', linkedAccountId: s.linkedAccountId || null })),
+    piggies: of(db.savings, u.id).map((s) => ({ id: s.id, name: s.name, balance: balanceOf(s.id), location: s.location || 'virtual', linkedAccountId: s.linkedAccountId || null, auto: !!s.createdFromBank })),
   });
 });
 // Es de otra hucha: el dinero pasa de la que eligió la app a la correcta
@@ -150,14 +176,49 @@ router.post('/piggy/bank/:id/reassign', h(async (req, res) => {
   m.savingId = s.id;
   m.review = 'confirmed';
   m.match = { how: 'Elegida por ti', confidence: 1 };
+  // Se recuerda para este texto del banco, y los movimientos iguales que aún no has confirmado van también a esa hucha
+  learn(req.user, m.accountId, m.note, s.id);
+  const key = textKey(m.note);
+  const fromIds = new Set([from?.id]);
+  let alsoMoved = 0;
+  for (const x of of(db.savingMoves, req.user.id)) {
+    if (x === m || !x.fromBank || x.review === 'confirmed' || x.accountId !== m.accountId || textKey(x.note) !== key || x.savingId === s.id) continue;
+    fromIds.add(x.savingId);
+    x.savingId = s.id;
+    x.review = 'confirmed';
+    x.match = { how: 'Elegida por ti (mismo texto del banco)', confidence: 1 };
+    alsoMoved++;
+  }
   // La hucha que se creó sola y se ha quedado vacía y sin movimientos se quita para no ensuciar
-  if (from && from.id !== s.id && from.createdFromBank && !db.savingMoves.some((x) => x.savingId === from.id)) db.savings.splice(db.savings.indexOf(from), 1);
+  for (const id of fromIds) {
+    const f = db.savings.find((x) => x.id === id);
+    if (f && f.id !== s.id && f.createdFromBank && !db.savingMoves.some((x) => x.savingId === f.id)) db.savings.splice(db.savings.indexOf(f), 1);
+  }
   await store.save();
-  res.json(moveView(req.user, m));
+  res.json({ ...moveView(req.user, m), alsoMoved });
+}));
+// Cambiar el nombre de una hucha (por ejemplo, «Hucha de Imagin» → «Vacaciones»)
+router.post('/piggy/:id/rename', h(async (req, res) => {
+  const s = db.savings.find((x) => x.id === req.params.id && x.userId === req.user.id);
+  if (!s) throw new HttpError(404, 'Hucha no encontrada');
+  const name = String(req.body?.name || '').trim().slice(0, 60);
+  if (!name) throw new HttpError(400, 'Escribe el nombre');
+  if (of(db.savings, req.user.id).some((x) => x.id !== s.id && norm(x.name) === norm(name))) throw new HttpError(400, 'Ya tienes una hucha con ese nombre: elígela en la lista');
+  s.name = name;
+  delete s.createdFromBank; // ya es tuya: no se borra sola
+  // Al ponerle nombre confirmas que sus movimientos del banco son de esta hucha (y se recuerda para la próxima vez)
+  for (const m of of(db.savingMoves, req.user.id)) {
+    if (m.savingId !== s.id || !m.fromBank || m.review === 'confirmed') continue;
+    m.review = 'confirmed';
+    learn(req.user, m.accountId, m.note, s.id);
+  }
+  await store.save();
+  res.json({ id: s.id, name: s.name });
 }));
 router.post('/piggy/bank/:id/confirm', h(async (req, res) => {
   const m = findMove(req);
   m.review = 'confirmed';
+  learn(req.user, m.accountId, m.note, m.savingId);
   await store.save();
   res.json(moveView(req.user, m));
 }));
@@ -193,6 +254,7 @@ function convert(u, kind, id, saving, match) {
   const m = bankMove(u, { saving, accountId: x.accountId || null, amount, date: x.date, description: x.notes || x.name, match, review: 'confirmed', base: { fingerprint: x.fingerprint, importId: x.importId, bankRef: x.bankRef, createdAt: x.createdAt } });
   coll.splice(coll.indexOf(x), 1);
   db.savingMoves.push(m);
+  if (match?.how === 'Elegida por ti') learn(u, x.accountId || null, x.notes || x.name, saving.id);
   return m;
 }
 router.post('/piggy/candidates/link', h(async (req, res) => {
@@ -227,4 +289,4 @@ router.post('/piggy/candidates/link-all', h(async (req, res) => {
   res.json({ linked: n });
 }));
 
-module.exports = { router, isPiggyText, nameFromDescription, matchPiggy, linkToAccount, newPiggy, bankMove, candidates, balanceOf };
+module.exports = { router, learn, textKey, isPiggyText, nameFromDescription, matchPiggy, linkToAccount, newPiggy, bankMove, candidates, balanceOf };

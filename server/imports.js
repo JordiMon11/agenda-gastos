@@ -144,6 +144,8 @@ function analyzeRows(user, account, parsed) {
       row.counterpartId = best?.id || null;
     }
     // Huchas: si el banco da la hucha como cuenta aparte (con su IBAN) es un traspaso; si no, se busca la hucha por su nombre
+    // Si la cuenta que importas ya es la cuenta de ahorro o la hucha del banco, es dinero que entra o sale de ella: un traspaso
+    if (row.type === 'piggy' && account.type === 'ahorro') row.type = 'transfer';
     if (row.type === 'piggy') {
       const U = ` ${St.norm(r.description)} `;
       const acc = accs.find((a) => St.norm(a.name).split(' ').filter((w) => w.length > 3 && !['hucha', 'ahorro'].includes(w) && U.includes(` ${w} `)).length >= 1 && a.type === 'ahorro');
@@ -355,6 +357,7 @@ async function commitImport(user, b) {
       const saving = piggyFor(r);
       const conf = edited ? 1 : Math.max(0, Math.min(1, Number(r.piggy?.confidence) || 0));
       const m = H.bankMove(user, { saving, accountId: account.id, amount, date, description, match: { how: edited ? 'Elegida por ti al importar' : r.piggy?.how || '', confidence: conf }, review: edited ? 'confirmed' : undefined, base });
+      if (edited) H.learn(user, account.id, description, saving.id);
       created.savingMoves.push(m);
       items.push({ kind: 'piggy', id: m.id, hash: recHash(m) });
       transfersCount++;

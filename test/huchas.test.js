@@ -70,7 +70,7 @@ test('1. se reconocen los textos de hucha y su nombre', () => {
   // Texto real de Imagin: el nombre de la hucha va al final, y aunque coincida con un comercio (Digi) sigue siendo una hucha
   assert.equal(C.typeOf('Retirada de la hucha DIGI', 20), 'piggy');
   assert.equal(C.typeOf('Aportación a la hucha DIGI', -20), 'piggy');
-  assert.equal(H.nameFromDescription('Retirada de la hucha DIGI'), 'Digi');
+  assert.equal(H.nameFromDescription('Retirada de la hucha DIGI'), ''); // «digi» es un código de Imagin, no el nombre
 });
 
 test('2. al importar, cada movimiento va a la hucha con el mismo nombre (sin tildes ni mayúsculas) y no cuenta como gasto', async () => {
@@ -179,4 +179,47 @@ test('7. revertir la importación devuelve el dinero de las huchas y quita las h
   assert.equal((await piggy('Moto Nueva')).balance, 60);
   await A(`/imports/${res.id}/revert`, { method: 'POST', body: { confirm: true } });
   assert.equal(await piggy('Moto Nueva'), undefined);
+});
+
+test('8. Imagin no dice el nombre («Transfer.hucha.digi»): eliges la hucha una vez y después va sola', async () => {
+  assert.equal(C.typeOf('Transfer.hucha.digi', -50), 'piggy');
+  assert.equal(H.nameFromDescription('Transfer.hucha.digi'), '');
+  const imagin = await A('/accounts', { method: 'POST', body: { name: 'Cuenta Imagin 2', type: 'corriente', initialBalance: 500, balanceDate: ago(40), bankName: 'Imagin' } });
+  const imp = (csv) => A('/imports/analyze', { method: 'POST', body: { fileName: 'imagin.csv', data: b64(csv), accountId: imagin.id } })
+    .then((an) => A('/imports/commit', { method: 'POST', body: { accountId: imagin.id, fileName: an.fileName, format: an.format, detected: an.rows.length, rows: an.rows.map((r) => ({ ...r, action: r.selected ? 'import' : 'exclude' })) } }).then((res) => ({ an, res })));
+  const first = await imp(`Fecha;Concepto;Importe\n${dmy(6)};Transfer.hucha.digi;-50,00\n${dmy(5)};Transfer.hucha.digi;-20,00\n`);
+  assert.equal(first.an.rows[0].type, 'piggy');
+  assert.equal(first.an.rows[0].piggy.create, 'Hucha sin identificar'); // tienes varias huchas y el banco no dice cuál
+  assert.equal(first.res.piggyMoves, 2);
+  // La eliges una vez («Vacaciones», nueva): ese movimiento y el otro igual sin confirmar pasan a ella
+  const pb = await A('/piggy/bank');
+  const m = pb.review.find((x) => x.note === 'Transfer.hucha.digi');
+  const r = await A(`/piggy/bank/${m.id}/reassign`, { method: 'POST', body: { newName: 'Vacaciones' } });
+  assert.equal(r.saving, 'Vacaciones');
+  assert.equal(r.alsoMoved, 1);
+  assert.equal((await piggy('Vacaciones')).balance, 70);
+  assert.equal(await piggy('Hucha sin identificar'), undefined);
+  // La próxima vez va sola a «Vacaciones», también las retiradas
+  const second = await imp(`Fecha;Concepto;Importe\n${dmy(1)};Transfer.hucha.digi;-10,00\n${dmy(0)};Transfer.hucha.digi;5,00\n`);
+  assert.equal(second.an.rows[0].piggy.name, 'Vacaciones');
+  assert.ok(second.an.rows[0].piggy.confidence >= 0.85);
+  assert.equal((await piggy('Vacaciones')).balance, 75);
+});
+
+test('9. sin ninguna hucha, se crea «Hucha de <banco>» y se le puede poner nombre', async () => {
+  const B = client();
+  await B('/auth/register', { method: 'POST', body: { name: 'Beto', email: 'beto@huchas.test', password: 'Otra-clave-segura-72' } });
+  const a = await B('/accounts', { method: 'POST', body: { name: 'Nómina', type: 'corriente', initialBalance: 100, balanceDate: ago(40), bankName: 'Imagin', isDefault: true } });
+  const an = await B('/imports/analyze', { method: 'POST', body: { fileName: 'i.csv', data: b64(`Fecha;Concepto;Importe\n${dmy(3)};Transfer.hucha.digi;-40,00\n`), accountId: a.id } });
+  assert.equal(an.rows[0].piggy.create, 'Hucha de Imagin');
+  await B('/imports/commit', { method: 'POST', body: { accountId: a.id, fileName: 'i.csv', format: an.format, detected: 1, rows: an.rows.map((r) => ({ ...r, action: 'import' })) } });
+  const pb = await B('/piggy/bank');
+  const p = pb.piggies.find((x) => x.name === 'Hucha de Imagin');
+  assert.equal(p.auto, true);
+  await B(`/piggy/${p.id}/rename`, { method: 'POST', body: { name: 'Vacaciones' } });
+  const an2 = await B('/imports/analyze', { method: 'POST', body: { fileName: 'i2.csv', data: b64(`Fecha;Concepto;Importe\n${dmy(1)};Transfer.hucha.digi;-15,00\n`), accountId: a.id } });
+  assert.equal(an2.rows[0].piggy.name, 'Vacaciones');
+  assert.ok(an2.rows[0].piggy.confidence >= 0.85);
+  // Los datos de Beto no se mezclan con los de Ana
+  assert.equal((await A('/savings')).some((s) => s.id === p.id), false);
 });

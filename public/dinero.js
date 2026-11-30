@@ -327,7 +327,8 @@ async function paintPiggyCard(box) {
   const dir = (m) => (m.type === 'in' ? `${esc(m.accountName || 'Cuenta')} → hucha` : `hucha → ${esc(m.accountName || 'cuenta')}`);
   const sure = d.candidates.filter((c) => c.match.confidence >= 0.85).length;
   box.innerHTML = `<div class="card"><div class="card-head"><h3>${ic('piggy-bank', 'sm')}Huchas y tu banco</h3>${sure ? `<button class="btn sm primary" id="pgAll">${ic('check-check', 'sm')}Enlazar los ${sure} seguros</button>` : ''}</div>
-    <p class="set-desc">Cuando tu banco mueve dinero a una hucha o lo saca, no es un gasto ni un ingreso: la app lo pasa a la hucha con el mismo nombre. Si se equivoca, cámbiala o pulsa «No era de una hucha» y el dinero vuelve a la cuenta.</p>
+    <p class="set-desc">Cuando tu banco mueve dinero a una hucha o lo saca, no es un gasto ni un ingreso: la app lo pasa a la hucha con el mismo nombre. Si tu banco no dice el nombre (Imagin pone «Transfer.hucha.digi»), elige la hucha una vez y la app lo recordará. Si se equivoca, cámbiala o pulsa «No era de una hucha» y el dinero vuelve a la cuenta.</p>
+    ${d.piggies.filter((p) => p.auto).map((p) => `<div class="notice" style="margin:8px 0">${ic('piggy-bank', 'sm')}<span>La hucha <b>«${esc(p.name)}»</b> (${eur(p.balance)}) se ha creado sola porque tu banco no dice su nombre. ¿Cómo se llama en tu banco?</span><button class="btn sm primary" data-pgrename="${p.id}" data-name="${esc(p.name)}">${ic('pencil', 'sm')}Ponerle nombre</button></div>`).join('')}
     ${d.candidates.length ? `<div class="mini-label">Parecen movimientos de una hucha</div><div class="list">${d.candidates.map((c) => `<div class="li pg-row" data-kind="${c.kind}" data-id="${c.id}">
       <span class="ichip sm">${ic('piggy-bank', 'sm')}</span>
       <div class="main"><b>${esc(c.name)} · ${signed(c.amount)}</b><small>${fmtDate(c.date)} · ${c.amount < 0 ? 'Aportación a' : 'Retirada de'} «${esc(c.match.name)}» · ${esc(c.match.how)} · ${Math.round(c.match.confidence * 100)}%</small></div>
@@ -348,7 +349,7 @@ async function paintPiggyCard(box) {
   };
   box.querySelectorAll('.pg-sel').forEach((s) => (s.onchange = () => { if (s.value === 'ask') { const n = (prompt('Nombre de la hucha nueva:') || '').trim(); if (n) { s.insertAdjacentHTML('afterbegin', `<option value="new:${esc(n)}" selected>+ Nueva «${esc(n)}»</option>`); } else s.selectedIndex = 0; } }));
   box.onclick = async (ev) => {
-    const b = ev.target.closest('[data-pglink],[data-pgno],[data-pgmove],[data-pgundo],#pgAll');
+    const b = ev.target.closest('[data-pglink],[data-pgno],[data-pgmove],[data-pgundo],[data-pgrename],#pgAll');
     if (!b) return;
     const row = b.closest('.pg-row');
     b.disabled = true;
@@ -356,7 +357,8 @@ async function paintPiggyCard(box) {
       if (b.id === 'pgAll') { const r = await api('/piggy/candidates/link-all', { method: 'POST' }); toast(`${r.linked} movimientos pasados a sus huchas`); }
       else if (b.dataset.pglink !== undefined) { const c = choice(row); if (!c) { b.disabled = false; return; } await api('/piggy/candidates/link', { method: 'POST', body: { kind: row.dataset.kind, id: row.dataset.id, ...c } }); toast('Pasado a la hucha'); }
       else if (b.dataset.pgno !== undefined) { await api('/piggy/candidates/dismiss', { method: 'POST', body: { id: row.dataset.id } }); }
-      else if (b.dataset.pgmove !== undefined) { const c = choice(row); if (!c) { b.disabled = false; return; } await api(`/piggy/bank/${row.dataset.move}/reassign`, { method: 'POST', body: c }); toast('Hucha cambiada: el dinero está ahora en la correcta'); }
+      else if (b.dataset.pgmove !== undefined) { const c = choice(row); if (!c) { b.disabled = false; return; } await api(`/piggy/bank/${row.dataset.move}/reassign`, { method: 'POST', body: c }); toast('Hucha cambiada: el dinero está ahora en la correcta. La próxima vez irá sola a esa hucha.'); }
+      else if (b.dataset.pgrename) { const n = (prompt('Nombre de la hucha (como se llama en tu banco):', b.dataset.name) || '').trim(); if (!n) { b.disabled = false; return; } await api('/piggy/' + b.dataset.pgrename + '/rename', { method: 'POST', body: { name: n } }); toast('Hucha renombrada: los próximos movimientos irán a «' + n + '»'); }
       else if (b.dataset.pgundo !== undefined) { const r = await api(`/piggy/bank/${row.dataset.move}/undo`, { method: 'POST' }); toast(r.kind === 'expense' ? 'El dinero ha vuelto: queda como gasto de la cuenta' : 'El dinero ha vuelto: queda como ingreso de la cuenta'); }
       await loadAccounts();
       paintPiggyCard(box);
