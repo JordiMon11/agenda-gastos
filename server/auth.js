@@ -121,12 +121,13 @@ const publicRouter = express.Router();
 publicRouter.post('/auth/register', h(async (req, res) => {
   const ip = S.clientIp(req);
   if (!S.limiter({ key: 'reg:' + ip, max: 5, windowMs: 60 * 60 * 1000 }).ok) throw new HttpError(429, 'Demasiados registros desde esta conexión. Inténtalo más tarde.');
-  if (db.users.length && db.settings.registrationOpen === false) throw new HttpError(403, 'Los registros están cerrados por el administrador');
   const name = String(req.body?.name || '').trim().slice(0, 60);
   const email = String(req.body?.email || '').trim().toLowerCase();
   const password = String(req.body?.password || '');
   if (!name) throw new HttpError(400, 'Escribe tu nombre');
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email) || email.length > 160) throw new HttpError(400, 'Escribe un correo válido');
+  const invite = req.body?.invite ? require('./avisos').checkInvite(req.body.invite, email) : null;
+  if (db.users.length && db.settings.registrationOpen === false && !invite) throw new HttpError(403, 'Los registros están cerrados. Solo puedes entrar con una invitación del administrador.');
   const policy = S.checkPasswordPolicy(password);
   if (policy) throw new HttpError(400, policy);
   if (password.toLowerCase().includes(email.split('@')[0])) throw new HttpError(400, 'La contraseña no puede contener tu correo');
@@ -140,6 +141,7 @@ publicRouter.post('/auth/register', h(async (req, res) => {
     lastActiveAt: new Date().toISOString(),
   };
   db.users.push(user);
+  if (invite) require('./avisos').useInvite(invite, user);
   ensureAdmin();
   for (const c of router.DEFAULT_CATEGORIES || []) db.categories.push({ id: store.id(), userId: user.id, ...c });
   logEvent(user, 'register', req);

@@ -224,7 +224,7 @@ router.get('/budgets/history', (req, res) => {
 
 // ---------- Calendario: gastos, ingresos y cobros previstos del mes ----------
 router.get('/calendar', (req, res) => {
-  const month = /^d{4}-d{2}$/.test(req.query.month || '') ? req.query.month : D.monthKey(D.today());
+  const month = /^\d{4}-\d{2}$/.test(req.query.month || '') ? req.query.month : D.monthKey(D.today());
   const [y, m] = month.split('-').map(Number);
   const from = new Date(y, m - 1, 1);
   const to = new Date(y, m, 0);

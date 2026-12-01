@@ -110,7 +110,10 @@ test/                Pruebas automáticas (npm test)
 - El **primer usuario registrado** es administrador. También se pueden fijar administradores con la variable `ADMIN_EMAILS` (separados por comas) o desde el propio panel.
 - Para entrar en la administración es **obligatorio tener el 2FA activado**.
 - Desde el panel: resumen de usuarios y registros, estado del sistema, lista de usuarios con buscador y filtros, editar nombre y correo, enviar enlace para restablecer contraseña, generar contraseña temporal (obliga a cambiarla al entrar), quitar el 2FA, desbloquear, cerrar sesiones, dar o quitar administrador, desactivar o reactivar cuentas y eliminarlas.
-- **Ajustes de la app**: abrir o cerrar el registro de usuarios y publicar un aviso para todos.
+- **Avisos y noticias**: varios a la vez, de tipo información, importante o buenas noticias. Se pueden programar (fecha de inicio), poner fecha de fin (desaparecen solos), pausar, editar y eliminar uno a uno, eliminar los caducados, los creados antes de una fecha o todos, y hacer que los caducados se borren solos pasados N días. Se elige si se ven también en la pantalla de acceso o solo dentro de la app, si cada usuario puede cerrarlos y si se envían también por correo.
+- **Invitaciones**: con los registros cerrados, solo se puede crear cuenta con un enlace de invitación (de un solo uso, con caducidad y, si quieres, para un correo concreto, al que se le envía por email). Se pueden anular.
+- **Modo mantenimiento**: solo los administradores pueden usar la app; al resto se le cierra la sesión y ve tu mensaje.
+- **Correo de la app (Gmail)**: ver «Enviar los correos con tu Gmail».
 - Todas las acciones quedan en el **registro de acciones**. El administrador **no ve los gastos ni los ingresos** de los usuarios, solo cuántos registros tienen.
 
 ## Escáner de tickets
