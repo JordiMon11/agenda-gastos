@@ -85,6 +85,7 @@ app.use('/vendor/tessdata', express.static(path.join(ROOT, 'node_modules', '@tes
 // ---------- Rutas públicas ----------
 // Vuelta desde la web del banco tras autorizar la conexión (Open Banking, solo lectura)
 app.get('/banco-conectado', h(openbanking.callback));
+app.get('/gmail-conectado', h(require('./gmail').callback));
 app.get('/healthz', (req, res) => res.json({ ok: true, cifrado: S.hasKey(), entorno: APP_ENV }));
 app.get('/api/public-config', (req, res) =>
   res.json({ downloadUrl: process.env.DESKTOP_DOWNLOAD_URL || 'https://github.com/JordiMon11/agenda-gastos/releases/latest/download/Agenda-Gastos-Setup.exe',
@@ -383,7 +384,7 @@ async function start(port = Number(process.env.PORT || 3000)) {
       console.log(`\n💸 Agenda de Gastos funcionando en http://localhost:${port}`);
       for (const ip of lanAddresses()) console.log(`   Desde otros dispositivos de tu red: http://${ip}:${port}`);
       console.log(
-        { propio: '   Correo: servidor propio (entrega directa, sin límites) ✅', brevo: '   Correo: Brevo ✅', smtp: '   Correo: SMTP ✅' }[mailer.mode()] ||
+        { gmail: '   Correo: Gmail ✅', propio: '   Correo: servidor propio (entrega directa, sin límites) ✅', brevo: '   Correo: Brevo ✅', smtp: '   Correo: SMTP ✅' }[mailer.mode()] ||
           '   Correo: sin configurar -> los correos se guardan en data/outbox'
       );
       scheduler.start();

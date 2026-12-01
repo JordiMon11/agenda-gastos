@@ -29,7 +29,7 @@ Un centro de control de tus finanzas personales. Todo funciona **gratis** y con 
 |---|---|---|
 | Servidor web + API | **Render** (plan Free) | La web pública, usada también por el móvil y el escritorio |
 | Base de datos | **Neon** (PostgreSQL Free) | Guardar los datos de forma permanente |
-| Correo | **Brevo** (Free, 300/día) o **servidor propio** (sin límites) | Avisos y resúmenes semanales |
+| Correo | **Gmail propio** (≈500/día, se configura desde la app), Brevo o servidor propio | Avisos y resúmenes semanales |
 | Avisos programados | **GitHub Actions** | Cada 30 min despierta el servidor y revisa los avisos |
 | Descargas de escritorio | **GitHub Releases** | Instaladores `.exe` / `.dmg` / `.AppImage` |
 | Móvil | **PWA** | Se instala desde el navegador (Android e iPhone) |
@@ -305,6 +305,17 @@ El asistente funciona **gratis y sin IA externa**: entiende la pregunta con regl
 1. Consulta de datos (`server/ledger.js`) → 2. Cálculo financiero (`ledger.js`, `forecast.js`, `insights.js`) → 3. Interpretación (`assistant.js`) → 4. Presentación (`public/plan.js`).
 
 Si añades `ANTHROPIC_API_KEY`, las preguntas que las reglas no entienden se envían a Claude **solo con cifras agregadas** (sin nombres, correos ni conceptos) y con la orden de usar únicamente esos números. Variables opcionales: `ASSISTANT_MODEL` y `RECEIPT_MODEL` (por defecto `claude-opus-5-5`). Si la IA no está disponible, todo lo demás sigue funcionando.
+
+## Enviar los correos con tu Gmail (recomendado)
+
+Para una app de uso privado lo más sencillo es crear una cuenta de Gmail para la app (por ejemplo `miagenda.avisos@gmail.com`) y que todos los correos salgan desde ella. Gratis y sin Brevo; Gmail permite unos **500 correos al día**.
+
+Se configura desde la propia app: **Administración → Ajustes de la app → Correo de la app (Gmail)**. Hay dos formas:
+
+- **Conectar con Google** (funciona en Render gratis): un asistente te guía para crear el cliente OAuth en Google Cloud (unos 10 minutos, una sola vez) y dar permiso. Solo se pide permiso para *enviar*, no para leer la bandeja. Importante: en Google Auth Platform → Público pulsa **Publicar app**; si se queda «En prueba», Google retira el permiso cada 7 días.
+- **Contraseña de aplicación**: más fácil, pero usa SMTP, que **Render gratis bloquea**. Sirve si la app corre en tu ordenador o en un servidor de pago.
+
+Las claves se guardan cifradas con `APP_SECRET`. Si Gmail está conectado, tiene prioridad sobre las demás formas de envío.
 
 ## Correo propio sin límites (sin Brevo)
 

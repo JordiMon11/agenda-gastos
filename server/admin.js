@@ -17,6 +17,8 @@ router.use((req, res, next) => {
   next();
 });
 
+router.use(require('./gmail').router); // /api/admin/gmail: enviar los correos con una cuenta de Gmail
+
 function audit(req, action, target, detail = '') {
   db.adminLog.push({
     id: store.id(), at: new Date().toISOString(), ip: S.clientIp(req),

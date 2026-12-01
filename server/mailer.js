@@ -4,6 +4,7 @@ const path = require('path');
 const nodemailer = require('nodemailer');
 const { DATA_DIR } = require('./db');
 const own = require('./mailserver');
+const gmail = require('./gmail');
 const D = require('./dates');
 
 const OUTBOX = path.join(DATA_DIR, 'outbox');
@@ -15,8 +16,9 @@ const esc = (s) =>
 const useBrevo = () => !!(process.env.BREVO_API_KEY && process.env.MAIL_FROM_EMAIL);
 const useSmtp = () => !!(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS);
 const useOwn = () => own.enabled();
-const configured = () => useOwn() || useBrevo() || useSmtp();
-const mode = () => (useOwn() ? 'propio' : useBrevo() ? 'brevo' : useSmtp() ? 'smtp' : 'simulado');
+const useGmail = () => gmail.configured();
+const configured = () => useGmail() || useOwn() || useBrevo() || useSmtp();
+const mode = () => (useGmail() ? 'gmail' : useOwn() ? 'propio' : useBrevo() ? 'brevo' : useSmtp() ? 'smtp' : 'simulado');
 let transporter = null;
 
 async function sendBrevo({ to, subject, html }) {
@@ -52,6 +54,11 @@ async function send({ to, subject, html }) {
     fs.writeFileSync(file, `<!-- Para: ${esc(to)} | Asunto: ${esc(subject)} -->\n${html}`);
     console.log(`[correo simulado] Para ${to}: "${subject}" -> ${file}`);
     return { simulated: true, file };
+  }
+  if (useGmail()) {
+    await gmail.send({ to, subject, html });
+    console.log(`[correo] Enviado con Gmail (${gmail.email()}) a ${to}: "${subject}"`);
+    return { sent: true };
   }
   if (useOwn()) {
     const r = await own.send({ to, subject, html });
