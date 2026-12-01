@@ -1193,3 +1193,17 @@ dialog form { padding: 20px; }
 .pg-row .row-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: flex-end; opacity: 1; visibility: visible; flex: 1 1 100%; }
 .pg-row .pg-sel { max-width: 240px; min-width: 150px; height: 32px; }
 @media (min-width: 900px) { .pg-row .row-actions { flex: 0 1 auto; } }
+
+/* Administración: listas de avisos e invitaciones */
+.adm-list { display: flex; flex-direction: column; }
+.adm-row { display: flex; gap: 12px; align-items: flex-start; padding: 12px 0; border-top: 1px solid var(--border); }
+.adm-row:first-child { border-top: 0; }
+.adm-main { flex: 1; min-width: 0; }
+.adm-text { font-size: 14px; color: var(--text); white-space: pre-line; overflow-wrap: anywhere; }
+.adm-meta { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; margin-top: 6px; font-size: 12px; color: var(--text-3, var(--text-2)); }
+.adm-meta .i { width: 13px; height: 13px; margin-right: 3px; vertical-align: -2px; }
+.adm-actions { display: flex; gap: 4px; flex-shrink: 0; }
+.adm-tools { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 12px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); }
+.adm-tools select { min-width: 170px; }
+.notice .notice-x { margin: -4px -6px -4px 0; flex-shrink: 0; }
+@media (max-width: 600px) { .adm-row { flex-wrap: wrap; } .adm-actions { width: 100%; justify-content: flex-end; } }

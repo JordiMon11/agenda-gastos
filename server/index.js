@@ -21,6 +21,7 @@ const planning = require('./planning');
 const imports = require('./imports');
 const classifier = require('./classifier');
 const openbanking = require('./openbanking');
+const avisos = require('./avisos');
 const R = require('./recurrence');
 const L = require('./ledger');
 const insights = require('./insights');
@@ -90,7 +91,7 @@ app.get('/healthz', (req, res) => res.json({ ok: true, cifrado: S.hasKey(), ento
 app.get('/api/public-config', (req, res) =>
   res.json({ downloadUrl: process.env.DESKTOP_DOWNLOAD_URL || 'https://github.com/JordiMon11/agenda-gastos/releases/latest/download/Agenda-Gastos-Setup.exe',
     releasesUrl: process.env.RELEASES_URL || 'https://github.com/JordiMon11/agenda-gastos/releases/latest',
-    banner: db.settings.banner || '', bannerType: db.settings.bannerType || 'info', registrationOpen: !db.users.length || db.settings.registrationOpen !== false,
+    announcements: avisos.active(false), maintenance: avisos.maintenance(), registrationOpen: !db.users.length || db.settings.registrationOpen !== false,
     environment: APP_ENV, persistent: store.persistent() })
 );
 // Disparador externo de los avisos (GitHub Actions lo llama cada 30 min y así también despierta el servidor gratuito).
@@ -106,8 +107,11 @@ app.all('/api/cron', h(async (req, res) => {
 
 // ---------- Autenticación (ver server/auth.js) ----------
 auth.router.DEFAULT_CATEGORIES = DEFAULT_CATEGORIES;
+app.use('/api', avisos.publicRouter);
 app.use('/api', auth.publicRouter);
 app.use('/api', auth.authMiddleware);
+app.use('/api', avisos.maintenanceGuard); // modo mantenimiento: solo administradores
+app.get('/api/announcements', (req, res) => res.json(avisos.active(true)));
 app.use('/api', auth.router);
 app.use('/api', finance.router);
 app.use('/api/admin', admin.router);
@@ -375,6 +379,7 @@ function lanAddresses() {
 
 async function start(port = Number(process.env.PORT || 3000)) {
   await store.init();
+  avisos.ensure();
   migrateCategoryIcons();
   auth.migrateSessions();
   auth.ensureAdmin();

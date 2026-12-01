@@ -17,7 +17,8 @@ router.use((req, res, next) => {
   next();
 });
 
-router.use(require('./gmail').router); // /api/admin/gmail: enviar los correos con una cuenta de Gmail
+router.use(require('./gmail').router);
+router.use(require('./avisos').router); // avisos, mantenimiento e invitaciones // /api/admin/gmail: enviar los correos con una cuenta de Gmail
 
 function audit(req, action, target, detail = '') {
   db.adminLog.push({
@@ -199,10 +200,8 @@ router.put('/settings', h(async (req, res) => {
   db.settings = {
     ...db.settings, // conserva la marca de entorno y otros ajustes internos
     registrationOpen: b.registrationOpen === undefined ? db.settings.registrationOpen !== false : !!b.registrationOpen,
-    banner: b.banner === undefined ? db.settings.banner || '' : String(b.banner).trim().slice(0, 300),
-    bannerType: ['info', 'warn', 'ok'].includes(b.bannerType) ? b.bannerType : db.settings.bannerType || 'info',
   };
-  if (JSON.stringify(db.settings) !== before) audit(req, 'Ajustes de la aplicación cambiados', null, `registros ${db.settings.registrationOpen ? 'abiertos' : 'cerrados'}; aviso: ${db.settings.banner ? '«' + db.settings.banner + '»' : 'ninguno'}`);
+  if (JSON.stringify(db.settings) !== before) audit(req, 'Ajustes de la aplicación cambiados', null, `registros ${db.settings.registrationOpen ? 'abiertos' : 'cerrados (solo con invitación)'}`);
   res.json(db.settings);
 }));
 

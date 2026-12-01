@@ -330,4 +330,43 @@ function testEmail(user) {
   };
 }
 
-module.exports = { send, configured, mode, useBrevo, welcomeEmail, reminderEmail, weeklyEmail, testEmail, newLoginEmail, lockedEmail, securityChangeEmail, resetEmail, htmlToText, OUTBOX };
+
+function announcementEmail(user, a) {
+  const tone = { warn: 'warn', ok: 'info', info: 'info' }[a.type] || 'info';
+  const subj = { warn: 'Aviso importante', ok: 'Novedades', info: 'Aviso' }[a.type] || 'Aviso';
+  const first = a.text.split(/[.!?\n]/)[0].slice(0, 70);
+  return {
+    to: user.email,
+    subject: `${subj}: ${first}`,
+    html: layout(
+      a.text.slice(0, 120),
+      { warn: 'Aviso importante', ok: 'Buenas noticias', info: 'Aviso para los usuarios' }[a.type] || 'Aviso',
+      `${P(hello(user))}
+       ${callout(esc(a.text).replace(/\n/g, '<br>'), tone)}
+       ${a.endsAt ? note(`Este aviso estará visible en la app hasta el ${esc(new Date(a.endsAt).toLocaleString('es-ES', { dateStyle: 'long', timeStyle: 'short', timeZone: 'Europe/Madrid' }))}.`) : ''}
+       ${button('Abrir Agenda de Gastos')}`,
+      'cuenta'
+    ),
+  };
+}
+
+function inviteEmail(email, inviter, link, expiresAt) {
+  const exp = new Date(expiresAt).toLocaleString('es-ES', { dateStyle: 'long', timeStyle: 'short', timeZone: 'Europe/Madrid' });
+  return {
+    to: email,
+    subject: `${inviter.name || 'El administrador'} te invita a Agenda de Gastos`,
+    html: layout(
+      'Tienes una invitación para crear tu cuenta en Agenda de Gastos.',
+      'Te han invitado a Agenda de Gastos',
+      `${P('Hola:')}
+       ${P(`<b>${esc(inviter.name || 'El administrador')}</b> te ha invitado a usar <b>Agenda de Gastos</b>, una aplicación privada para organizar tus gastos, pagos fijos y ahorros.`)}
+       ${P('Pulsa el botón para crear tu cuenta:')}
+       ${button('Aceptar la invitación', link)}
+       ${note(`La invitación es personal, sirve una sola vez y caduca el <b>${esc(exp)}</b>. Si el botón no funciona, copia esta dirección en tu navegador:<br><a href="${esc(link)}" style="color:${BRAND.navy};word-break:break-all">${esc(link)}</a>`)}
+       ${note('Si no esperabas esta invitación, puedes ignorar este correo.')}`,
+      'cuenta'
+    ),
+  };
+}
+
+module.exports = { send, configured, mode, useBrevo, welcomeEmail, reminderEmail, weeklyEmail, testEmail, newLoginEmail, lockedEmail, securityChangeEmail, resetEmail, announcementEmail, inviteEmail, htmlToText, OUTBOX };

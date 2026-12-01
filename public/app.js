@@ -67,6 +67,11 @@ async function api(path, { method = 'GET', body } = {}) {
   }
   const data = (r.headers.get('content-type') || '').includes('json') ? await r.json() : null;
   if (r.status === 401 && me && !path.startsWith('/auth') && !path.startsWith('/me/') && !path.startsWith('/2fa')) { showAuth(); throw new Error('Tu sesión ha caducado'); }
+  if (r.status === 503 && data?.code === 'maintenance') {
+    publicCfg.maintenance = { on: true, message: data.error };
+    if (me) showAuth();
+    renderBanners();
+  }
   if (!r.ok) { const err = new Error(data?.error || 'No se pudo conectar con el servidor'); err.code = data?.code; throw err; }
   return data;
 }
@@ -1778,46 +1783,225 @@ async function adminLog(el) {
 }
 
 function adminSettings(el, st) {
-  let type = st.bannerType || 'info';
   el.innerHTML = `
+  <div class="card" id="annCard" style="margin-bottom:18px"></div>
   <div class="grid g2">
     <div class="card">
       <div class="card-head"><h3>${ic('user-plus', 'sm')}Registro de usuarios</h3></div>
-      <label class="switch-row"><span class="ichip sm green">${ic('user-plus', 'sm')}</span><span class="txt"><b>Permitir nuevos registros</b><small>Si lo desactivas, nadie más podrá crear una cuenta</small></span>
+      <label class="switch-row"><span class="ichip sm green">${ic('user-plus', 'sm')}</span><span class="txt"><b>Permitir nuevos registros</b><small>Si lo desactivas, solo podrán registrarse las personas a las que invites</small></span>
         <span class="switch"><input type="checkbox" id="stReg" ${st.registrationOpen !== false ? 'checked' : ''}><span></span></span></label>
+      <div id="invBox" style="margin-top:12px"></div>
     </div>
-    <div class="card">
-      <div class="card-head"><h3>${ic('megaphone', 'sm')}Aviso para todos los usuarios</h3></div>
-      <p class="set-desc">Aparece arriba en la app y en la pantalla de acceso. Déjalo vacío para quitarlo.</p>
-      <label class="field">Mensaje<textarea id="stBanner" maxlength="300" placeholder="Ej: El domingo por la noche haremos mantenimiento.">${esc(st.banner || '')}</textarea></label>
-      <div class="seg" id="stType" style="margin-bottom:14px"><button data-t="info">${ic('info', 'sm')}Información</button><button data-t="warn">${ic('triangle-alert', 'sm')}Importante</button><button data-t="ok">${ic('circle-check', 'sm')}Buenas noticias</button></div>
-      <div id="stPrev"></div>
-      <button class="btn primary" id="stSave">${ic('check', 'sm')}Publicar aviso</button>
-    </div>
+    <div class="card" id="mntCard"></div>
   </div>
   <div class="card" id="gmailCard" style="margin-top:18px"></div>`;
-  gmailCard($('#gmailCard'));
-  const prev = () => {
-    $$('#stType button').forEach((b) => b.classList.toggle('on', b.dataset.t === type));
-    const txt = $('#stBanner').value.trim();
-    $('#stPrev').innerHTML = txt ? `<div class="mini-label">Vista previa</div>${bannerHtml(txt, type)}<div style="height:14px"></div>` : '';
-  };
-  $('#stType').onclick = (e) => { const b = e.target.closest('button'); if (b) { type = b.dataset.t; prev(); } };
-  $('#stBanner').oninput = prev;
-  prev();
   $('#stReg').onchange = async (e) => {
-    try { await api('/admin/settings', { method: 'PUT', body: { registrationOpen: e.target.checked } }); toast(e.target.checked ? 'Registros abiertos' : 'Registros cerrados'); }
+    try { await api('/admin/settings', { method: 'PUT', body: { registrationOpen: e.target.checked } }); toast(e.target.checked ? 'Registros abiertos' : 'Registros cerrados: solo con invitación'); }
     catch (err) { toast(err.message, true); e.target.checked = !e.target.checked; }
   };
-  $('#stSave').onclick = async () => {
+  announcementsCard($('#annCard'));
+  invitesBox($('#invBox'));
+  maintenanceCard($('#mntCard'));
+  gmailCard($('#gmailCard'));
+}
+
+// ---------- Avisos y noticias ----------
+const ANN_TYPES = { info: ['info', 'Información'], warn: ['triangle-alert', 'Importante'], ok: ['circle-check', 'Buenas noticias'] };
+const ANN_STATUS = { activo: ['ok', 'Activo'], programado: ['primary', 'Programado'], caducado: ['', 'Caducado'], pausado: ['warn', 'Pausado'] };
+const fmtDT = (iso) => (iso ? new Date(iso).toLocaleString('es-ES', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '');
+const toLocalInput = (iso) => { if (!iso) return ''; const d = new Date(iso); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
+const fromLocalInput = (v) => (v ? new Date(v).toISOString() : null);
+
+async function announcementsCard(el) {
+  let data;
+  try { data = await api('/admin/announcements'); } catch (e) { el.innerHTML = `<p class="set-desc">${esc(e.message)}</p>`; return; }
+  const items = data.items;
+  const counts = items.reduce((m, a) => ((m[a.status] = (m[a.status] || 0) + 1), m), {});
+  const row = (a) => `<div class="adm-row">
+      <span class="ichip sm ${a.type === 'warn' ? 'amber' : a.type === 'ok' ? 'green' : ''}">${ic(ANN_TYPES[a.type]?.[0] || 'info', 'sm')}</span>
+      <div class="adm-main">
+        <div class="adm-text">${esc(a.text)}</div>
+        <div class="adm-meta"><span class="badge ${ANN_STATUS[a.status][0]}">${ANN_STATUS[a.status][1]}</span>
+          <span>${a.audience === 'usuarios' ? 'Solo dentro de la app' : 'App y pantalla de acceso'}</span>
+          <span>${ic('calendar-clock', 'xs')}${fmtDT(a.startsAt)} → ${a.endsAt ? fmtDT(a.endsAt) : 'sin fecha de fin'}</span>
+          ${a.dismissible ? '<span>Se puede cerrar</span>' : ''}${a.emailedCount ? `<span>${ic('mail', 'xs')}Enviado a ${a.emailedCount}</span>` : ''}</div>
+      </div>
+      <div class="adm-actions">
+        <button class="icon-btn sm" data-ann="edit" data-id="${a.id}" title="Editar">${ic('pencil', 'sm')}</button>
+        <button class="icon-btn sm" data-ann="toggle" data-id="${a.id}" title="${a.enabled ? 'Pausar' : 'Reactivar'}">${ic(a.enabled ? 'pause' : 'rotate-ccw', 'sm')}</button>
+        <button class="icon-btn sm" data-ann="del" data-id="${a.id}" title="Eliminar">${ic('trash-2', 'sm')}</button>
+      </div></div>`;
+  el.innerHTML = `
+    <div class="card-head"><h3>${ic('megaphone', 'sm')}Avisos y noticias</h3>
+      <button class="btn primary sm" id="annNew">${ic('plus', 'sm')}Nuevo aviso</button></div>
+    <p class="set-desc">Mensajes que aparecen arriba en la app. Puedes programarlos, ponerles fecha de fin (desaparecen solos), pausarlos o eliminarlos cuando quieras.</p>
+    <div class="adm-list">${items.length ? items.map(row).join('') : `<p class="muted" style="padding:14px 0">No hay avisos. Pulsa «Nuevo aviso» para publicar uno.</p>`}</div>
+    <div class="adm-tools">
+      <label class="field" style="margin:0">Borrar solos los caducados
+        <select id="annAuto">${[[0, 'Nunca'], [1, 'Al día siguiente'], [7, 'A los 7 días'], [30, 'A los 30 días'], [90, 'A los 90 días']].map(([v, t]) => `<option value="${v}" ${Number(data.autoDeleteDays) === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">
+        <button class="btn sm" id="annDelExp" ${counts.caducado ? '' : 'disabled'}>${ic('eraser', 'sm')}Eliminar caducados${counts.caducado ? ` (${counts.caducado})` : ''}</button>
+        <button class="btn sm" id="annDelDate" ${items.length ? '' : 'disabled'}>${ic('calendar-days', 'sm')}Eliminar por fecha</button>
+        <button class="btn sm danger" id="annDelAll" ${items.length ? '' : 'disabled'}>${ic('trash-2', 'sm')}Eliminar todos</button>
+      </div>
+    </div>`;
+  const reload = () => { announcementsCard(el); refreshAnnouncements(); };
+  $('#annNew').onclick = () => announcementForm(null, reload);
+  $('#annAuto').onchange = async (e) => {
+    try { await api('/admin/announcements-settings', { method: 'PUT', body: { autoDeleteDays: Number(e.target.value) } }); toast(Number(e.target.value) ? 'Los avisos caducados se borrarán solos' : 'Borrado automático desactivado'); reload(); }
+    catch (err) { toast(err.message, true); }
+  };
+  const bulk = (body, title, text) => openModal({
+    title, icon: 'trash-2', danger: true, okText: 'Eliminar', html: text,
+    onSubmit: async (d) => {
+      const r = await api('/admin/announcements/bulk-delete', { method: 'POST', body: { ...body, ...(d.date ? { date: d.date } : {}) } });
+      toast(r.removed ? `${r.removed} aviso${r.removed === 1 ? '' : 's'} eliminado${r.removed === 1 ? '' : 's'}` : 'No había avisos que eliminar');
+      reload();
+    },
+  });
+  $('#annDelExp').onclick = () => bulk({ mode: 'caducados' }, 'Eliminar avisos caducados', `<p style="margin:0;color:var(--text-2)">Se eliminarán los ${counts.caducado} avisos cuya fecha de fin ya ha pasado.</p>`);
+  $('#annDelDate').onclick = () => bulk({ mode: 'antes' }, 'Eliminar avisos por fecha', `<p class="set-desc">Se eliminarán todos los avisos <b>creados antes</b> de este día (estén activos o no).</p>
+    <label class="field">Creados antes del<input type="date" name="date" required value="${ymd(todayD())}"></label>`);
+  $('#annDelAll').onclick = () => bulk({ mode: 'todos' }, 'Eliminar todos los avisos', `<p style="margin:0;color:var(--text-2)">Se eliminarán los <b>${items.length}</b> avisos, también los activos y programados. No se puede deshacer.</p>`);
+  el.querySelector('.adm-list').onclick = async (e) => {
+    const b = e.target.closest('[data-ann]');
+    if (!b) return;
+    const a = items.find((x) => x.id === b.dataset.id);
+    if (b.dataset.ann === 'edit') return announcementForm(a, reload);
+    if (b.dataset.ann === 'toggle') {
+      try { await api('/admin/announcements/' + a.id, { method: 'PUT', body: { enabled: !a.enabled } }); toast(a.enabled ? 'Aviso pausado' : 'Aviso reactivado'); reload(); } catch (err) { toast(err.message, true); }
+      return;
+    }
+    confirmModal('Eliminar aviso', `Se eliminará «${esc(a.text.slice(0, 80))}${a.text.length > 80 ? '…' : ''}». Dejará de verse al momento.`, async () => {
+      await api('/admin/announcements/' + a.id, { method: 'DELETE' });
+      toast('Aviso eliminado');
+      reload();
+    });
+  };
+}
+
+function announcementForm(a, done) {
+  let type = a?.type || 'info';
+  const quick = [['', 'Sin fecha de fin'], [1, '1 día'], [7, '1 semana'], [30, '1 mes']];
+  openModal({
+    title: a ? 'Editar aviso' : 'Nuevo aviso', icon: 'megaphone', okText: a ? 'Guardar cambios' : 'Publicar aviso',
+    html: `<label class="field">Mensaje<textarea name="text" maxlength="500" required placeholder="Ej: El domingo por la noche haremos mantenimiento.">${esc(a?.text || '')}</textarea></label>
+      <div class="seg" id="anType" style="margin-bottom:14px">${Object.entries(ANN_TYPES).map(([k, [i, t]]) => `<button type="button" data-t="${k}">${ic(i, 'sm')}${t}</button>`).join('')}</div>
+      <label class="field">Dónde se ve<select name="audience">
+        <option value="todos" ${a?.audience !== 'usuarios' ? 'selected' : ''}>En la app y en la pantalla de acceso</option>
+        <option value="usuarios" ${a?.audience === 'usuarios' ? 'selected' : ''}>Solo dentro de la app (usuarios con sesión)</option></select></label>
+      <div class="grid g2" style="gap:10px">
+        <label class="field">Desde<input type="datetime-local" name="startsAt" value="${toLocalInput(a?.startsAt || new Date().toISOString())}"></label>
+        <label class="field">Hasta (opcional)<input type="datetime-local" name="endsAt" id="anEnd" value="${toLocalInput(a?.endsAt)}"></label>
+      </div>
+      <div class="chips" id="anQuick" style="display:flex;gap:6px;flex-wrap:wrap;margin:-4px 0 14px">${quick.map(([d, t]) => `<button type="button" class="btn sm" data-d="${d}">${t}</button>`).join('')}</div>
+      <label class="switch-row"><span class="txt"><b>Los usuarios pueden cerrarlo</b><small>Cada persona podrá ocultarlo con una ✕</small></span>
+        <span class="switch"><input type="checkbox" name="dismissible" ${a?.dismissible ? 'checked' : ''}><span></span></span></label>
+      ${a ? '' : `<label class="switch-row"><span class="txt"><b>Enviarlo también por correo</b><small>Llegará a todos los usuarios activos</small></span>
+        <span class="switch"><input type="checkbox" name="email"><span></span></span></label>`}
+      <div id="anPrev" style="margin-top:12px"></div>`,
+    onSubmit: async (d) => {
+      const body = { text: d.text, type, audience: d.audience, startsAt: fromLocalInput(d.startsAt), endsAt: fromLocalInput(d.endsAt), dismissible: d.dismissible, ...(a ? {} : { email: d.email }) };
+      if (a) await api('/admin/announcements/' + a.id, { method: 'PUT', body });
+      else {
+        const r = await api('/admin/announcements', { method: 'POST', body });
+        toast(d.email ? `Aviso publicado y enviado a ${r.emailed} usuario${r.emailed === 1 ? '' : 's'}` : r.item.status === 'programado' ? 'Aviso programado' : 'Aviso publicado');
+      }
+      if (a) toast('Aviso actualizado');
+      done();
+    },
+  });
+  const prev = () => {
+    $$('#anType button').forEach((b) => b.classList.toggle('on', b.dataset.t === type));
+    const txt = $('#modalBody textarea').value.trim();
+    $('#anPrev').innerHTML = txt ? `<div class="mini-label">Vista previa</div>${bannerHtml(txt, type)}` : '';
+  };
+  $('#anType').onclick = (e) => { const b = e.target.closest('button'); if (b) { type = b.dataset.t; prev(); } };
+  $('#modalBody textarea').oninput = prev;
+  $('#anQuick').onclick = (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    const start = Date.parse($('#modalBody [name=startsAt]').value) || Date.now();
+    $('#anEnd').value = b.dataset.d ? toLocalInput(new Date(start + Number(b.dataset.d) * 86400000).toISOString()) : '';
+  };
+  prev();
+}
+
+// ---------- Invitaciones ----------
+const INV_STATUS = { pendiente: ['primary', 'Pendiente'], usada: ['ok', 'Usada'], caducada: ['', 'Caducada'], anulada: ['warn', 'Anulada'] };
+async function invitesBox(el) {
+  let list;
+  try { list = await api('/admin/invites'); } catch (e) { el.innerHTML = ''; return; }
+  const shown = list.slice(0, 8);
+  el.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin:6px 0 8px">
+      <b style="font-size:14px">${ic('mail-check', 'sm')} Invitaciones</b>
+      <button class="btn sm" id="invNew">${ic('plus', 'sm')}Invitar a alguien</button></div>
+    <div class="adm-list">${shown.length ? shown.map((i) => `<div class="adm-row">
+      <div class="adm-main"><div class="adm-text">${esc(i.email || 'Enlace abierto')}${i.note ? ` <span class="muted">· ${esc(i.note)}</span>` : ''}</div>
+        <div class="adm-meta"><span class="badge ${INV_STATUS[i.status][0]}">${INV_STATUS[i.status][1]}</span>
+        <span>${i.status === 'usada' ? `Registrado: ${esc(i.usedEmail)}` : `Caduca: ${fmtDT(i.expiresAt)}`}</span></div></div>
+      <div class="adm-actions">${i.status === 'pendiente' ? `<button class="icon-btn sm" data-inv="revoke" data-id="${i.id}" title="Anular">${ic('ban', 'sm')}</button>` : ''}
+        <button class="icon-btn sm" data-inv="del" data-id="${i.id}" title="Quitar de la lista">${ic('trash-2', 'sm')}</button></div></div>`).join('')
+      : '<p class="muted" style="font-size:13px;margin:4px 0">Crea un enlace de invitación para que alguien se registre aunque los registros estén cerrados.</p>'}</div>`;
+  $('#invNew').onclick = () => openModal({
+    title: 'Invitar a alguien', icon: 'user-plus', okText: 'Crear invitación',
+    html: `<p class="set-desc">Se crea un enlace de un solo uso. Funciona aunque los registros estén cerrados.</p>
+      <label class="field">Correo de la persona (opcional)<input type="email" name="email" placeholder="persona@correo.com"><small class="muted">Si lo pones, solo podrá registrarse con ese correo y se le enviará la invitación.</small></label>
+      <label class="field">Nota (opcional)<input name="note" maxlength="80" placeholder="Ej: mi hermana"></label>
+      <label class="field">Caduca en<select name="days"><option value="1">1 día</option><option value="3">3 días</option><option value="7" selected>7 días</option><option value="14">14 días</option><option value="30">30 días</option></select></label>`,
+    onSubmit: async (d) => {
+      const r = await api('/admin/invites', { method: 'POST', body: { ...d, days: Number(d.days) } });
+      invitesBox(el);
+      setTimeout(() => openModal({
+        title: 'Invitación creada', icon: 'circle-check', okText: 'Copiar enlace',
+        html: `${r.emailed ? `<div class="notice ok" style="margin-bottom:12px">${ic('mail-check', 'sm')}<span>Invitación enviada por correo a <b>${esc(r.item.email)}</b>.</span></div>` : ''}
+          <p class="set-desc">Este es el enlace. Guárdalo o compártelo ahora: por seguridad no se vuelve a mostrar.</p>
+          <div class="copy-row"><code style="word-break:break-all">${esc(r.link)}</code></div>`,
+        onSubmit: async () => { await copyText(r.link); },
+      }), 50);
+    },
+  });
+  el.querySelector('.adm-list').onclick = async (e) => {
+    const b = e.target.closest('[data-inv]');
+    if (!b) return;
     try {
-      const s = await api('/admin/settings', { method: 'PUT', body: { banner: $('#stBanner').value, bannerType: type } });
-      publicCfg.banner = s.banner;
-      publicCfg.bannerType = s.bannerType;
-      renderBanners();
-      toast(s.banner ? 'Aviso publicado' : 'Aviso retirado');
+      if (b.dataset.inv === 'revoke') { await api(`/admin/invites/${b.dataset.id}/revoke`, { method: 'POST' }); toast('Invitación anulada'); }
+      else { await api('/admin/invites/' + b.dataset.id, { method: 'DELETE' }); toast('Quitada de la lista'); }
+      invitesBox(el);
     } catch (err) { toast(err.message, true); }
   };
+}
+
+// ---------- Modo mantenimiento ----------
+async function maintenanceCard(el) {
+  let m;
+  try { m = await api('/admin/maintenance'); } catch (e) { el.innerHTML = ''; return; }
+  el.innerHTML = `
+    <div class="card-head"><h3>${ic('shield-alert', 'sm')}Modo mantenimiento</h3>${m.on ? '<span class="badge warn">Activado</span>' : ''}</div>
+    <p class="set-desc">Mientras esté activado, solo los administradores pueden usar la app. Los demás verán tu mensaje y se cerrarán sus sesiones.</p>
+    <label class="switch-row"><span class="ichip sm amber">${ic('shield-alert', 'sm')}</span><span class="txt"><b>Activar mantenimiento</b><small>Útil al hacer cambios importantes o revisar datos</small></span>
+      <span class="switch"><input type="checkbox" id="mntOn" ${m.on ? 'checked' : ''}><span></span></span></label>
+    <label class="field" style="margin-top:12px">Mensaje para los usuarios<textarea id="mntMsg" maxlength="300" placeholder="Estamos haciendo mejoras. Vuelve en un rato, por favor.">${esc(m.message)}</textarea></label>
+    <button class="btn" id="mntSave">${ic('check', 'sm')}Guardar mensaje</button>`;
+  const save = async (on) => {
+    const r = await api('/admin/maintenance', { method: 'PUT', body: { on, message: $('#mntMsg').value } });
+    publicCfg.maintenance = r;
+    renderBanners();
+    maintenanceCard(el);
+    return r;
+  };
+  $('#mntOn').onchange = (e) => {
+    const on = e.target.checked;
+    if (!on) return save(false).then(() => toast('Mantenimiento desactivado: todos pueden entrar')).catch((err) => toast(err.message, true));
+    e.target.checked = false;
+    openModal({
+      title: 'Activar modo mantenimiento', icon: 'shield-alert', danger: true, okText: 'Activar',
+      html: `<p style="margin:0;color:var(--text-2)">Se cerrarán las sesiones de todos los usuarios que no sean administradores y no podrán entrar hasta que lo desactives.</p>`,
+      onSubmit: async () => { await save(true); toast('Mantenimiento activado'); },
+    });
+  };
+  $('#mntSave').onclick = () => save(m.on).then(() => toast('Mensaje guardado')).catch((err) => toast(err.message, true));
 }
 
 // ---------- Correo de la app con Gmail ----------
@@ -1899,14 +2083,32 @@ async function gmailCard(el) {
 }
 
 // ---------- Aviso global ----------
-const bannerHtml = (txt, type) => `<div class="notice ${type === 'warn' ? 'warn' : type === 'ok' ? 'ok' : ''}">${ic(type === 'warn' ? 'triangle-alert' : type === 'ok' ? 'circle-check' : 'megaphone', 'sm')}<span>${esc(txt)}</span></div>`;
+const bannerHtml = (txt, type, closeId) => `<div class="notice ${type === 'warn' ? 'warn' : type === 'ok' ? 'ok' : ''}">${ic(type === 'warn' ? 'triangle-alert' : type === 'ok' ? 'circle-check' : 'megaphone', 'sm')}<span style="flex:1;white-space:pre-line">${esc(txt)}</span>${closeId ? `<button type="button" class="icon-btn sm notice-x" data-close-ann="${esc(closeId)}" title="Cerrar" aria-label="Cerrar aviso">${ic('x', 'sm')}</button>` : ''}</div>`;
 function renderBanners() {
   const env = publicCfg.environment === 'pruebas' ? bannerHtml(publicCfg.persistent ? 'Entorno de PRUEBAS: los datos se conservan, pero es una web para probar. No la uses como tu agenda real.' : 'Entorno de PRUEBAS: los datos se borran en cada actualización. No uses datos reales.', 'warn') : '';
   if (env) document.title = '[Pruebas] ' + document.title.replace(/^\[Pruebas\] /, '');
-  const h = env + (publicCfg.banner ? bannerHtml(publicCfg.banner, publicCfg.bannerType) : '');
-  $('#appBanner').innerHTML = h;
-  $('#authBanner').innerHTML = h;
+  let closed = [];
+  try { closed = JSON.parse(localStorage.getItem('avisosCerrados') || '[]'); } catch {}
+  const list = (arr) => (arr || []).filter((a) => !(a.dismissible && closed.includes(a.id)))
+    .map((a) => bannerHtml(a.text, a.type, a.dismissible ? a.id : null)).join('');
+  const mnt = publicCfg.maintenance?.on ? bannerHtml(publicCfg.maintenance.message || 'La aplicación está en mantenimiento. Vuelve a intentarlo en un rato.', 'warn') : '';
+  $('#authBanner').innerHTML = env + mnt + list(publicCfg.announcements);
+  $('#appBanner').innerHTML = env + (me?.isAdmin && publicCfg.maintenance?.on ? bannerHtml('Modo mantenimiento ACTIVADO: solo los administradores pueden usar la app. Desactívalo en Administración → Ajustes de la app.', 'warn') : '') + list(userAnnouncements);
 }
+let userAnnouncements = [];
+async function refreshAnnouncements() {
+  try { userAnnouncements = await api('/announcements'); } catch { userAnnouncements = []; }
+  renderBanners();
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-close-ann]');
+  if (!b) return;
+  let closed = [];
+  try { closed = JSON.parse(localStorage.getItem('avisosCerrados') || '[]'); } catch {}
+  closed = [...new Set([...closed, b.dataset.closeAnn])].slice(-100);
+  try { localStorage.setItem('avisosCerrados', JSON.stringify(closed)); } catch {}
+  renderBanners();
+});
 
 // ---------- ¿Has olvidado tu contraseña? ----------
 function forgotForm() {
@@ -2094,16 +2296,18 @@ async function enter() {
   await loadAccounts();
   route();
   refreshNotifs();
+  refreshAnnouncements();
   api('/finance-settings').then((f) => { me.finance = f; me.onboarded = f.onboarded; if (!f.onboarded && !accs.length) setTimeout(onboarding, 600); }).catch(() => {});
   api('/recurring').then((recs) => { updateDueBadge(recs); notifyUpcoming(recs); }).catch(() => {});
 }
 
 let registering = false;
+let inviteToken = /^#\/invitacion\/([\w-]+)/.exec(location.hash)?.[1] || null;
 function setAuthMode(reg) {
   registering = reg;
   $$('.reg-only').forEach((e) => e.classList.toggle('hidden', !reg));
   $$('.login-only').forEach((e) => e.classList.toggle('hidden', reg));
-  $('.auth-switch').classList.toggle('hidden', !reg && publicCfg.registrationOpen === false);
+  $('.auth-switch').classList.toggle('hidden', !reg && publicCfg.registrationOpen === false && !inviteToken);
   $('#authTitle').textContent = reg ? 'Crea tu cuenta' : 'Bienvenido de nuevo';
   $('#authSubmit').textContent = reg ? 'Crear cuenta gratis' : 'Entrar';
   $('#authSubtitle').textContent = reg ? 'Tu cuenta quedará vinculada a tu correo para recibir los avisos.' : 'Inicia sesión para ver tus gastos';
@@ -2145,6 +2349,7 @@ $('#authForm').onsubmit = async (ev) => {
   $('#authSubmit').disabled = true;
   $('#authError').textContent = '';
   try {
+    if (registering && inviteToken) body.invite = inviteToken;
     const r = await api(registering ? '/auth/register' : '/auth/login', { method: 'POST', body });
     if (r.twoFactor) {
       loginTicket = r.ticket;
@@ -2155,6 +2360,7 @@ $('#authForm').onsubmit = async (ev) => {
     }
     ev.target.reset();
     paintMeter($('#authMeter'), '');
+    if (inviteToken) { inviteToken = null; history.replaceState(null, '', '#/dashboard'); }
     await enter();
   } catch (e) {
     $('#authError').textContent = e.message;
@@ -2204,4 +2410,17 @@ fetch('/api/public-config').then((r) => r.json()).then((c) => { publicCfg = c; r
 if ('serviceWorker' in navigator && !IS_ELECTRON) navigator.serviceWorker.register('/sw.js').catch(() => {});
 const resetToken = /^#\/restablecer\?token=([\w-]+)/.exec(location.hash)?.[1];
 if (resetToken) { showAuth(); resetForm(resetToken); }
+else if (inviteToken) {
+  showAuth();
+  fetch('/api/invites/check?token=' + encodeURIComponent(inviteToken)).then((r) => r.json()).then((c) => {
+    if (!c.valid) {
+      inviteToken = null;
+      $('#authError').textContent = c.status === 'usada' ? 'Esta invitación ya se ha usado. Inicia sesión.' : c.status === 'caducada' ? 'Esta invitación ha caducado. Pide una nueva al administrador.' : 'Esta invitación no es válida.';
+      return;
+    }
+    setAuthMode(true);
+    $('#authTitle').textContent = 'Has recibido una invitación';
+    if (c.email) { $('#authForm').email.value = c.email; $('#authForm').email.readOnly = true; }
+  }).catch(() => {});
+}
 else enter().catch(() => showAuth());
