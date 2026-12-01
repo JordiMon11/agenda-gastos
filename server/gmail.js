@@ -58,7 +58,7 @@ async function accessToken(c) {
   return token.value;
 }
 
-const message = (c, { to, subject, html }) => ({ from: { name: fromName(), address: c.email }, to, subject, html });
+const message = (c, { to, subject, html, text }) => ({ from: { name: fromName(), address: c.email }, to, subject, html, text });
 
 async function send(msg) {
   const c = cfg();
