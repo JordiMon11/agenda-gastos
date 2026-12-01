@@ -8,6 +8,7 @@
     "desktop": "npm --prefix desktop start",
     "desktop:build": "npm --prefix desktop run dist",
     "icons": "node scripts/build-icons.js",
+    "correo": "node scripts/correo-propio.js",
     "test": "node --test test/*.test.js"
   },
   "engines": {

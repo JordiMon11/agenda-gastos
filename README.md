@@ -29,7 +29,7 @@ Un centro de control de tus finanzas personales. Todo funciona **gratis** y con 
 |---|---|---|
 | Servidor web + API | **Render** (plan Free) | La web pública, usada también por el móvil y el escritorio |
 | Base de datos | **Neon** (PostgreSQL Free) | Guardar los datos de forma permanente |
-| Correo | **Brevo** (Free, 300/día) | Avisos y resúmenes semanales |
+| Correo | **Gmail propio** (≈500/día, se configura desde la app), Brevo o servidor propio | Avisos y resúmenes semanales |
 | Avisos programados | **GitHub Actions** | Cada 30 min despierta el servidor y revisa los avisos |
 | Descargas de escritorio | **GitHub Releases** | Instaladores `.exe` / `.dmg` / `.AppImage` |
 | Móvil | **PWA** | Se instala desde el navegador (Android e iPhone) |
@@ -305,6 +305,35 @@ El asistente funciona **gratis y sin IA externa**: entiende la pregunta con regl
 1. Consulta de datos (`server/ledger.js`) → 2. Cálculo financiero (`ledger.js`, `forecast.js`, `insights.js`) → 3. Interpretación (`assistant.js`) → 4. Presentación (`public/plan.js`).
 
 Si añades `ANTHROPIC_API_KEY`, las preguntas que las reglas no entienden se envían a Claude **solo con cifras agregadas** (sin nombres, correos ni conceptos) y con la orden de usar únicamente esos números. Variables opcionales: `ASSISTANT_MODEL` y `RECEIPT_MODEL` (por defecto `claude-opus-5-5`). Si la IA no está disponible, todo lo demás sigue funcionando.
+
+## Enviar los correos con tu Gmail (recomendado)
+
+Para una app de uso privado lo más sencillo es crear una cuenta de Gmail para la app (por ejemplo `miagenda.avisos@gmail.com`) y que todos los correos salgan desde ella. Gratis y sin Brevo; Gmail permite unos **500 correos al día**.
+
+Se configura desde la propia app: **Administración → Ajustes de la app → Correo de la app (Gmail)**. Hay dos formas:
+
+- **Conectar con Google** (funciona en Render gratis): un asistente te guía para crear el cliente OAuth en Google Cloud (unos 10 minutos, una sola vez) y dar permiso. Solo se pide permiso para *enviar*, no para leer la bandeja. Importante: en Google Auth Platform → Público pulsa **Publicar app**; si se queda «En prueba», Google retira el permiso cada 7 días.
+- **Contraseña de aplicación**: más fácil, pero usa SMTP, que **Render gratis bloquea**. Sirve si la app corre en tu ordenador o en un servidor de pago.
+
+Las claves se guardan cifradas con `APP_SECRET`. Si Gmail está conectado, tiene prioridad sobre las demás formas de envío.
+
+## Correo propio sin límites (sin Brevo)
+
+La app lleva dentro su **propio servidor de correo**: entrega cada correo directamente al servidor del destinatario (Gmail, Outlook…), firmado con DKIM, sin pasar por Brevo ni ningún servicio y **sin límite de envíos**. Si el destino está ocupado, lo reintenta durante 2 días (cola en `data/cola-correo.json`).
+
+**Qué hace falta** (lo exigen Gmail y Outlook, no la app):
+1. **Un dominio propio** (p. ej. `midominio.es`, ~1-10 €/año).
+2. **Un equipo con el puerto 25 de salida abierto** y una IP con **DNS inverso** (PTR). Las conexiones de casa y Render gratis lo bloquean; un VPS (Hetzner, OVH, Contabo…) suele permitirlo pidiéndolo.
+
+**Pasos** (en el equipo donde corre la app):
+
+```bash
+npm run correo -- preparar midominio.es IP-PUBLICA     # crea la clave DKIM y te dice qué poner en el DNS
+npm run correo -- comprobar midominio.es               # revisa SPF, DKIM, DMARC y el puerto 25
+npm run correo -- probar tu-correo@gmail.com            # envía un correo de prueba real
+```
+
+Y arranca la app con `MAIL_DIRECT=true`, `MAIL_FROM_EMAIL=avisos@midominio.es` y `MAIL_HOSTNAME=correo.midominio.es`. Si está activado, tiene prioridad sobre Brevo y SMTP. Variables opcionales: `DKIM_PRIVATE_KEY` (si no, se lee `data/dkim-privada.pem`) y `DKIM_SELECTOR` (por defecto `agenda`).
 
 ## Entorno de pruebas (para no tocar producción)
 

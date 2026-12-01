@@ -1584,6 +1584,12 @@ async function renderAdmin(el) {
     }
     throw e;
   }
+  const gq = new URLSearchParams(location.hash.split('?')[1] || '');
+  if (gq.get('gmail')) {
+    adminState.tab = 'ajustes';
+    history.replaceState(null, '', '#/admin');
+    setTimeout(() => toast(gq.get('msg') || '', gq.get('gmail') !== 'ok'), 300);
+  }
   const tabs = [['resumen', 'layout-dashboard', 'Resumen'], ['usuarios', 'users', 'Usuarios'], ['actividad', 'clipboard-list', 'Registro de acciones'], ['ajustes', 'settings', 'Ajustes de la app']];
   el.innerHTML = `<div class="tabs-bar"><div class="seg" id="admTabs">${tabs.map(([k, i, t]) => `<button data-t="${k}" class="${adminState.tab === k ? 'on' : ''}">${ic(i, 'sm')}${t}</button>`).join('')}</div></div><div id="admBody"></div>`;
   $('#admTabs').onclick = (e) => {
@@ -1602,7 +1608,7 @@ async function renderAdmin(el) {
 function adminSummary(el, s) {
   const pct2fa = s.users ? Math.round((s.twoFactor / s.users) * 100) : 0;
   const sys = [
-    [s.mailConfigured, 'Envío de correos', s.mailConfigured ? 'Funcionando' : 'Sin configurar'],
+    [s.mailConfigured, 'Envío de correos', s.mailConfigured ? ({ gmail: 'Gmail', propio: 'Servidor propio (sin límites)', brevo: 'Brevo', smtp: 'SMTP' }[s.mailMode] || 'Funcionando') : 'Sin configurar'],
     [s.encrypted, 'Cifrado de secretos 2FA', s.encrypted ? 'Activo (AES-256)' : 'Falta APP_SECRET'],
     [s.settings.registrationOpen !== false, 'Registro de nuevos usuarios', s.settings.registrationOpen !== false ? 'Abierto' : 'Cerrado'],
     [true, 'Conexión y sesiones', 'HTTPS, cookies protegidas y CSRF'],
@@ -1788,7 +1794,9 @@ function adminSettings(el, st) {
       <div id="stPrev"></div>
       <button class="btn primary" id="stSave">${ic('check', 'sm')}Publicar aviso</button>
     </div>
-  </div>`;
+  </div>
+  <div class="card" id="gmailCard" style="margin-top:18px"></div>`;
+  gmailCard($('#gmailCard'));
   const prev = () => {
     $$('#stType button').forEach((b) => b.classList.toggle('on', b.dataset.t === type));
     const txt = $('#stBanner').value.trim();
@@ -1810,6 +1818,84 @@ function adminSettings(el, st) {
       toast(s.banner ? 'Aviso publicado' : 'Aviso retirado');
     } catch (err) { toast(err.message, true); }
   };
+}
+
+// ---------- Correo de la app con Gmail ----------
+async function gmailCard(el) {
+  let g;
+  try { g = await api('/admin/gmail'); } catch (e) { el.innerHTML = `<p class="set-desc">${esc(e.message)}</p>`; return; }
+  el.innerHTML = `
+    <div class="card-head"><h3>${ic('mail', 'sm')}Correo de la app (Gmail)</h3></div>
+    <p class="set-desc">Los avisos, resúmenes y correos para restablecer contraseña saldrán desde una cuenta de Gmail tuya hacia los demás usuarios. Gratis, hasta unos 500 correos al día.</p>
+    ${g.configured
+      ? `<div class="notice ${g.error ? 'warn' : 'ok'}" style="margin-bottom:14px">${ic(g.error ? 'triangle-alert' : 'circle-check', 'sm')}<span>${g.error
+          ? esc(g.error)
+          : `Los correos salen desde <b>${esc(g.email)}</b> (${g.method === 'oauth' ? 'conectado con Google' : 'contraseña de aplicación'}).`}</span></div>`
+      : `<div class="notice warn" style="margin-bottom:14px">${ic('triangle-alert', 'sm')}<span>Todavía no hay ninguna cuenta de Gmail conectada.</span></div>`}
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button class="btn primary" id="gmOauth">${ic('link', 'sm')}${g.configured && g.method === 'oauth' ? 'Volver a conectar con Google' : 'Conectar con Google'}</button>
+      <button class="btn" id="gmPass">${ic('key-round', 'sm')}Usar contraseña de aplicación</button>
+      ${g.configured ? `<button class="btn" id="gmTest">${ic('send', 'sm')}Enviarme una prueba</button>
+      <button class="btn danger" id="gmOff">${ic('unlink', 'sm')}Desconectar</button>` : ''}
+    </div>`;
+  const copyRow = (label, value) => `<div class="copy-row"><span>${label}</span><code>${esc(value)}</code><button type="button" class="icon-btn sm" data-copy="${esc(value)}" title="Copiar">${ic('copy', 'sm')}</button></div>`;
+  const fixed = (label, value) => `<div class="copy-row"><span>${label}</span><code>${value}</code></div>`;
+  const copyHandler = () => {
+    $('#modalBody').onclick = (ev) => { const b = ev.target.closest('[data-copy]'); if (b) copyText(b.dataset.copy); };
+  };
+  $('#gmOauth').onclick = () => {
+    openModal({
+      title: 'Conectar con Google', icon: 'mail', okText: 'Ir a Google y dar permiso',
+      html: `<p class="set-desc">Funciona en cualquier servidor (también en Render gratis). Se hace una sola vez, unos 10 minutos. Entra en Google con la cuenta de Gmail que enviará los correos.</p>
+        <ol class="steps bank-steps">
+          <li>Abre <a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noopener">Google Cloud</a> y crea un proyecto llamado <b>Agenda de Gastos</b>.</li>
+          <li>Activa la <a href="https://console.cloud.google.com/apis/library/gmail.googleapis.com" target="_blank" rel="noopener">API de Gmail</a> (botón <b>Habilitar</b>).</li>
+          <li>Ve a <a href="https://console.cloud.google.com/auth/overview" target="_blank" rel="noopener">Google Auth Platform</a> → <b>Comenzar</b>:
+            <div class="copy-list">${fixed('Nombre de la app', 'Agenda de Gastos')}${fixed('Público', 'Externo')}</div>
+            Después, en <b>Público</b>, pulsa <b>Publicar app</b>. <i>Si se queda «En prueba», Google corta el permiso cada 7 días.</i></li>
+          <li>En <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noopener">Clientes</a> → <b>Crear cliente</b>:
+            <div class="copy-list">${fixed('Tipo de aplicación', 'Aplicación web')}${copyRow('URI de redireccionamiento autorizado', g.redirectUri)}</div></li>
+          <li>Copia aquí el <b>ID de cliente</b> y el <b>secreto del cliente</b> y pulsa el botón de abajo. Google dirá «Google no ha verificado esta aplicación»: es normal, porque es tuya. Pulsa <b>Configuración avanzada → Ir a Agenda de Gastos</b> y marca <b>Enviar correo electrónico en tu nombre</b>.</li>
+        </ol>
+        <label class="field">ID de cliente<input name="clientId" value="${esc(g.clientId)}" placeholder="1234-abc.apps.googleusercontent.com" autocomplete="off" spellcheck="false" required></label>
+        <label class="field">Secreto del cliente<input name="clientSecret" type="password" placeholder="${g.clientId ? 'Déjalo vacío para usar el guardado' : 'GOCSPX-…'}" autocomplete="off" spellcheck="false"></label>
+        <p class="set-desc">Solo se pide permiso para <b>enviar</b> correos: la app no puede leer tu bandeja. Todo se guarda cifrado.</p>`,
+      onSubmit: async (d) => {
+        const r = await api('/admin/gmail/oauth', { method: 'POST', body: d });
+        location.href = r.url;
+      },
+    });
+    copyHandler();
+  };
+  $('#gmPass').onclick = () => {
+    openModal({
+      title: 'Gmail con contraseña de aplicación', icon: 'key-round', okText: 'Comprobar y guardar',
+      html: `<div class="notice warn" style="margin-bottom:12px">${ic('triangle-alert', 'sm')}<span>Más fácil, pero <b>no funciona en Render gratis</b> (bloquea este tipo de envío). Úsalo si la app corre en tu ordenador o en un servidor de pago; si no, usa «Conectar con Google».</span></div>
+        <ol class="steps bank-steps">
+          <li>En tu cuenta de Google activa la <a href="https://myaccount.google.com/signinoptions/twosv" target="_blank" rel="noopener">verificación en dos pasos</a>.</li>
+          <li>Crea una <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">contraseña de aplicación</a> con el nombre «Agenda de Gastos».</li>
+          <li>Copia aquí las 16 letras que te muestra Google.</li>
+        </ol>
+        <label class="field">Dirección de Gmail<input name="email" type="email" value="${esc(g.email)}" placeholder="micorreo@gmail.com" required></label>
+        <label class="field">Contraseña de aplicación<input name="password" type="password" placeholder="abcd efgh ijkl mnop" autocomplete="off" required></label>`,
+      onSubmit: async (d) => {
+        await api('/admin/gmail/password', { method: 'POST', body: d });
+        toast('Gmail conectado');
+        gmailCard(el);
+      },
+    });
+  };
+  if ($('#gmTest')) $('#gmTest').onclick = async () => {
+    try {
+      const r = await api('/mail/test', { method: 'POST' });
+      toast(r.simulated ? 'El correo no está configurado' : `Correo de prueba enviado a ${me.email}`, !!r.simulated);
+    } catch (e) { toast(e.message, true); }
+  };
+  if ($('#gmOff')) $('#gmOff').onclick = () => openModal({
+    title: 'Desconectar Gmail', icon: 'unlink', danger: true, okText: 'Desconectar',
+    html: `<p style="margin:0 0 6px;color:var(--text-2)">Los correos dejarán de salir desde <b>${esc(g.email)}</b>.</p>`,
+    onSubmit: async () => { await api('/admin/gmail', { method: 'DELETE' }); toast('Gmail desconectado'); gmailCard(el); },
+  });
 }
 
 // ---------- Aviso global ----------
