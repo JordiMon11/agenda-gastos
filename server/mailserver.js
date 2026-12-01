@@ -53,7 +53,7 @@ async function mxHosts(domain, resolveMx = dns.resolveMx) {
 const isPermanent = (e) => e.permanent || (e.responseCode >= 500 && e.responseCode < 600);
 
 // Entrega un correo. opts.port y opts.resolveMx solo se cambian en las pruebas.
-async function deliver({ to, subject, html }, opts = {}) {
+async function deliver({ to, subject, html, text }, opts = {}) {
   const domain = String(to).split('@')[1];
   if (!domain) throw Object.assign(new Error(`Dirección no válida: ${to}`), { permanent: true });
   const hosts = await mxHosts(domain, opts.resolveMx);
@@ -77,6 +77,7 @@ async function deliver({ to, subject, html }, opts = {}) {
         to,
         subject,
         html,
+        text,
         headers: { 'Auto-Submitted': 'auto-generated' },
         messageId: `<${Date.now()}.${Math.random().toString(36).slice(2)}@${fromDomain() || 'localhost'}>`,
       });
