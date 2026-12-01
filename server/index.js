@@ -355,7 +355,7 @@ app.post('/api/summary/week/email', h(async (req, res) => {
   const date = D.isYmd(req.body?.date) ? req.body.date : D.ymd(D.today());
   res.json(await mailer.send(mailer.weeklyEmail(req.user, weekSummary(req.user.id, date))));
 }));
-app.get('/api/mail/status', (req, res) => res.json({ configured: mailer.configured(), to: req.user.email, outbox: mailer.OUTBOX }));
+app.get('/api/mail/status', (req, res) => res.json({ configured: mailer.configured(), mode: mailer.mode(), to: req.user.email, outbox: mailer.OUTBOX }));
 app.post('/api/mail/test', h(async (req, res) => res.json(await mailer.send(mailer.testEmail(req.user)))));
 
 // ---------- Errores ----------
@@ -383,7 +383,8 @@ async function start(port = Number(process.env.PORT || 3000)) {
       console.log(`\n💸 Agenda de Gastos funcionando en http://localhost:${port}`);
       for (const ip of lanAddresses()) console.log(`   Desde otros dispositivos de tu red: http://${ip}:${port}`);
       console.log(
-        mailer.useBrevo() ? '   Correo: Brevo ✅' : mailer.configured() ? '   Correo: SMTP ✅' : '   Correo: sin configurar -> los correos se guardan en data/outbox'
+        { propio: '   Correo: servidor propio (entrega directa, sin límites) ✅', brevo: '   Correo: Brevo ✅', smtp: '   Correo: SMTP ✅' }[mailer.mode()] ||
+          '   Correo: sin configurar -> los correos se guardan en data/outbox'
       );
       scheduler.start();
       resolve(server);

@@ -1602,7 +1602,7 @@ async function renderAdmin(el) {
 function adminSummary(el, s) {
   const pct2fa = s.users ? Math.round((s.twoFactor / s.users) * 100) : 0;
   const sys = [
-    [s.mailConfigured, 'Envío de correos', s.mailConfigured ? 'Funcionando' : 'Sin configurar'],
+    [s.mailConfigured, 'Envío de correos', s.mailConfigured ? ({ propio: 'Servidor propio (sin límites)', brevo: 'Brevo', smtp: 'SMTP' }[s.mailMode] || 'Funcionando') : 'Sin configurar'],
     [s.encrypted, 'Cifrado de secretos 2FA', s.encrypted ? 'Activo (AES-256)' : 'Falta APP_SECRET'],
     [s.settings.registrationOpen !== false, 'Registro de nuevos usuarios', s.settings.registrationOpen !== false ? 'Abierto' : 'Cerrado'],
     [true, 'Conexión y sesiones', 'HTTPS, cookies protegidas y CSRF'],

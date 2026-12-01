@@ -3,6 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const nodemailer = require('nodemailer');
 const { DATA_DIR } = require('./db');
+const own = require('./mailserver');
 const D = require('./dates');
 
 const OUTBOX = path.join(DATA_DIR, 'outbox');
@@ -13,7 +14,9 @@ const esc = (s) =>
 
 const useBrevo = () => !!(process.env.BREVO_API_KEY && process.env.MAIL_FROM_EMAIL);
 const useSmtp = () => !!(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS);
-const configured = () => useBrevo() || useSmtp();
+const useOwn = () => own.enabled();
+const configured = () => useOwn() || useBrevo() || useSmtp();
+const mode = () => (useOwn() ? 'propio' : useBrevo() ? 'brevo' : useSmtp() ? 'smtp' : 'simulado');
 let transporter = null;
 
 async function sendBrevo({ to, subject, html }) {
@@ -49,6 +52,11 @@ async function send({ to, subject, html }) {
     fs.writeFileSync(file, `<!-- Para: ${esc(to)} | Asunto: ${esc(subject)} -->\n${html}`);
     console.log(`[correo simulado] Para ${to}: "${subject}" -> ${file}`);
     return { simulated: true, file };
+  }
+  if (useOwn()) {
+    const r = await own.send({ to, subject, html });
+    console.log(`[correo propio] ${r.queued ? 'En cola' : 'Entregado'} a ${to}: "${subject}"`);
+    return r.queued ? { queued: true } : { sent: true };
   }
   if (useBrevo()) await sendBrevo({ to, subject, html });
   else await getTransporter().sendMail({ from: process.env.MAIL_FROM || process.env.SMTP_USER, to, subject, html });
@@ -234,4 +242,4 @@ function testEmail(user) {
   };
 }
 
-module.exports = { send, configured, useBrevo, welcomeEmail, reminderEmail, weeklyEmail, testEmail, newLoginEmail, lockedEmail, securityChangeEmail, resetEmail, OUTBOX };
+module.exports = { send, configured, mode, useBrevo, welcomeEmail, reminderEmail, weeklyEmail, testEmail, newLoginEmail, lockedEmail, securityChangeEmail, resetEmail, OUTBOX };

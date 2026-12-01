@@ -68,6 +68,7 @@ router.get('/stats', (req, res) => {
     registrations: regs,
     totals: { expenses: db.expenses.length, incomes: db.incomes.length, recurring: db.recurring.length, savings: db.savings.length },
     mailConfigured: mailer.configured(),
+    mailMode: mailer.mode(),
     encrypted: S.hasKey(),
     settings: db.settings,
   });
