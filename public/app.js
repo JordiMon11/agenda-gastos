@@ -63,8 +63,12 @@ async function api(path, { method = 'GET', body } = {}) {
       body: body ? JSON.stringify(body) : undefined,
     });
   } catch {
-    throw new Error('Sin conexión con el servidor');
+    // Sin conexión: los gastos e ingresos se guardan en el dispositivo y se envían al volver
+    if (method !== 'GET' && OFFLINE_QUEUEABLE.test(path) && me) return queueOffline(path, method, body);
+    setOffline(true);
+    throw new Error(method === 'GET' ? 'Sin conexión con el servidor' : 'Sin conexión: esta acción necesita internet. Los gastos e ingresos sí puedes apuntarlos sin conexión.');
   }
+  if (method === 'GET' && path !== '/public-config') setOffline(r.headers.get('X-Sin-Conexion') === '1');
   const data = (r.headers.get('content-type') || '').includes('json') ? await r.json() : null;
   if (r.status === 401 && me && !path.startsWith('/auth') && !path.startsWith('/me/') && !path.startsWith('/2fa')) { showAuth(); throw new Error('Tu sesión ha caducado'); }
   if (r.status === 503 && data?.code === 'maintenance') {
@@ -75,6 +79,70 @@ async function api(path, { method = 'GET', body } = {}) {
   if (!r.ok) { const err = new Error(data?.error || 'No se pudo conectar con el servidor'); err.code = data?.code; throw err; }
   return data;
 }
+
+// ---------- Uso sin conexión ----------
+const OFFLINE_QUEUEABLE = /^\/(expenses|incomes)(\/[\w-]+)?$/;
+const PENDING_KEY = 'agenda_pendientes';
+let offlineMode = false;
+const pendingList = () => { try { return JSON.parse(localStorage.getItem(PENDING_KEY) || '[]'); } catch { return []; } };
+const savePending = (l) => { try { localStorage.setItem(PENDING_KEY, JSON.stringify(l)); } catch {} };
+const myPending = () => pendingList().filter((p) => p.userId === me?.id);
+function setOffline(on) {
+  if (offlineMode === on) return;
+  offlineMode = on;
+  renderBanners();
+  if (!on) syncPending();
+}
+function queueOffline(path, method, body) {
+  const l = pendingList();
+  l.push({ id: Date.now() + '-' + Math.random().toString(36).slice(2, 7), userId: me.id, path, method, body: body || null, at: new Date().toISOString() });
+  savePending(l);
+  offlineMode = true;
+  renderBanners();
+  setTimeout(() => toast('Sin conexión: guardado en este dispositivo. Se enviará solo al volver la conexión.'), 60);
+  return { queued: true, offline: true };
+}
+let syncing = false;
+async function syncPending() {
+  if (syncing || !me || !navigator.onLine) return;
+  const mine = myPending();
+  if (!mine.length) return;
+  syncing = true;
+  let sent = 0;
+  const failed = [];
+  try {
+    for (const p of mine) {
+      let r;
+      try {
+        r = await fetch('/api' + p.path, { method: p.method, credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'agenda' }, body: p.body ? JSON.stringify(p.body) : undefined });
+      } catch { break; } // sigue sin conexión: se reintenta más tarde
+      if (r.status >= 500 || r.status === 401) break;
+      if (!r.ok) failed.push(((await r.json().catch(() => null))?.error) || 'error');
+      else sent++;
+      savePending(pendingList().filter((x) => x.id !== p.id));
+    }
+  } finally { syncing = false; }
+  if (sent || failed.length) {
+    offlineMode = false;
+    renderBanners();
+    toast(failed.length ? `Se enviaron ${sent} cambios; ${failed.length} no se pudieron guardar (${failed[0]})` : `Conexión recuperada: ${sent} cambio${sent === 1 ? '' : 's'} enviado${sent === 1 ? '' : 's'}`, !!failed.length);
+    route();
+    refreshNotifs();
+  }
+}
+window.addEventListener('online', () => { syncPending(); if (me) route(); });
+window.addEventListener('offline', () => setOffline(true));
+setInterval(() => { if (myPending().length) syncPending(); }, 30_000);
+function offlineBannerHtml() {
+  const n = me ? myPending().length : 0;
+  if (!offlineMode && !n) return '';
+  const txt = offlineMode
+    ? `Sin conexión: estás viendo los últimos datos guardados en este dispositivo.${n ? ` Tienes ${n} cambio${n === 1 ? '' : 's'} pendiente${n === 1 ? '' : 's'} de enviar.` : ' Puedes seguir apuntando gastos e ingresos.'}`
+    : `Tienes ${n} cambio${n === 1 ? '' : 's'} hecho${n === 1 ? '' : 's'} sin conexión pendiente${n === 1 ? '' : 's'} de enviar.`;
+  return `<div class="notice warn offline-banner">${ic('globe', 'sm')}<span style="flex:1">${txt}</span>${n && !offlineMode ? `<button type="button" class="btn sm" data-sync-now>Enviar ahora</button>` : ''}</div>`;
+}
+document.addEventListener('click', (e) => { if (e.target.closest('[data-sync-now]')) syncPending(); });
+
 // Descarga un archivo de la API (p. ej. el Excel) usando la sesión
 async function download(path, fallbackName) {
   const r = await fetch('/api' + path, { credentials: 'same-origin' });
@@ -2096,7 +2164,7 @@ function renderBanners() {
     .map((a) => bannerHtml(a.text, a.type, a.dismissible ? a.id : null)).join('');
   const mnt = publicCfg.maintenance?.on ? bannerHtml(publicCfg.maintenance.message || 'La aplicación está en mantenimiento. Vuelve a intentarlo en un rato.', 'warn') : '';
   $('#authBanner').innerHTML = env + mnt + list(publicCfg.announcements);
-  $('#appBanner').innerHTML = env + (me?.isAdmin && publicCfg.maintenance?.on ? bannerHtml('Modo mantenimiento ACTIVADO: solo los administradores pueden usar la app. Desactívalo en Administración → Ajustes de la app.', 'warn') : '') + list(userAnnouncements);
+  $('#appBanner').innerHTML = env + offlineBannerHtml() + (me?.isAdmin && publicCfg.maintenance?.on ? bannerHtml('Modo mantenimiento ACTIVADO: solo los administradores pueden usar la app. Desactívalo en Administración → Ajustes de la app.', 'warn') : '') + list(userAnnouncements);
 }
 let userAnnouncements = [];
 async function refreshAnnouncements() {
@@ -2286,6 +2354,8 @@ function showAuth() {
 }
 async function logout() {
   try { await api('/auth/logout', { method: 'POST' }); } catch {}
+  // Borra la copia de los datos guardada en el dispositivo (por si es un móvil compartido)
+  try { navigator.serviceWorker?.controller?.postMessage('borrar-datos'); } catch {}
   showAuth();
 }
 async function enter() {
@@ -2300,6 +2370,7 @@ async function enter() {
   route();
   refreshNotifs();
   refreshAnnouncements();
+  syncPending();
   api('/finance-settings').then((f) => { me.finance = f; me.onboarded = f.onboarded; if (!f.onboarded && !accs.length) setTimeout(onboarding, 600); }).catch(() => {});
   api('/recurring').then((recs) => { updateDueBadge(recs); notifyUpcoming(recs); }).catch(() => {});
 }
@@ -2410,7 +2481,7 @@ applyTheme(themePref());
 setAuthMode(false);
 if (IS_ELECTRON) $$('.nav-download').forEach((e) => e.classList.add('hidden'));
 fetch('/api/public-config').then((r) => r.json()).then((c) => { publicCfg = c; renderAuthInstall(); renderBanners(); setAuthMode(registering); }).catch(() => {});
-if ('serviceWorker' in navigator && !IS_ELECTRON) navigator.serviceWorker.register('/sw.js').catch(() => {});
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {}); // también en la app de escritorio: así funciona sin conexión
 const resetToken = /^#\/restablecer\?token=([\w-]+)/.exec(location.hash)?.[1];
 if (resetToken) { showAuth(); resetForm(resetToken); }
 else if (inviteToken) {
