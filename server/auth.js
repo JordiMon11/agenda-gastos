@@ -49,6 +49,7 @@ const EVENT_TEXT = {
   register: 'Cuenta creada',
   logout: 'Sesión cerrada',
   password_changed: 'Contraseña cambiada',
+  data_export: 'Copia completa de los datos descargada',
   twofa_enabled: 'Verificación en dos pasos activada',
   twofa_disabled: 'Verificación en dos pasos desactivada',
   recovery_regenerated: 'Códigos de recuperación renovados',
@@ -93,11 +94,16 @@ function migrateSessions() {
   if (db.sessions.length !== before) store.save();
 }
 
+const SESSION_IDLE_MS = 14 * 86400000;
 function authMiddleware(req, res, next) {
   const token = S.parseCookies(req.get('cookie'))[S.SESSION_COOKIE];
   const hash = token && S.sha256(token);
   const s = hash && db.sessions.find((x) => x.hash === hash);
-  if (!s || s.expires < Date.now()) return res.status(401).json({ error: 'No has iniciado sesión' });
+  // La sesión caduca a los 30 días, o antes si lleva 14 días sin usarse (móvil perdido, ordenador olvidado...)
+  if (!s || s.expires < Date.now() || Date.now() - (s.lastSeen || s.createdAt) > SESSION_IDLE_MS) {
+    if (s) db.sessions = db.sessions.filter((x) => x !== s);
+    return res.status(401).json({ error: 'No has iniciado sesión' });
+  }
   const user = db.users.find((u) => u.id === s.userId);
   if (!user || user.blocked) return res.status(401).json({ error: 'No has iniciado sesión' });
   if (Date.now() - s.lastSeen > 5 * 60 * 1000) {
@@ -132,7 +138,7 @@ publicRouter.post('/auth/register', h(async (req, res) => {
   if (policy) throw new HttpError(400, policy);
   if (password.toLowerCase().includes(email.split('@')[0])) throw new HttpError(400, 'La contraseña no puede contener tu correo');
   if (db.users.some((u) => u.email === email)) throw new HttpError(409, 'Ya existe una cuenta con ese correo');
-  const { salt, hash } = S.hashPassword(password);
+  const { salt, hash } = await S.hashPasswordAsync(password);
   const user = {
     id: store.id(), name, email, salt, passHash: hash,
     createdAt: new Date().toISOString(), passwordChangedAt: new Date().toISOString(),
@@ -160,7 +166,8 @@ publicRouter.post('/auth/login', h(async (req, res) => {
   const user = db.users.find((u) => u.email === email);
   const lock = user?.lockedUntil && user.lockedUntil > Date.now();
   if (lock) throw new HttpError(429, `Cuenta bloqueada temporalmente por seguridad. Inténtalo en ${Math.ceil((user.lockedUntil - Date.now()) / 60000)} min.`);
-  const ok = user ? S.verifyPassword(password, user.salt, user.passHash) : (S.verifyPassword(password, S.DUMMY.salt, S.DUMMY.hash), false);
+  if (password.length > 200) throw new HttpError(401, 'Correo o contraseña incorrectos'); // evita gastar CPU con contraseñas enormes
+  const ok = user ? await S.verifyPasswordAsync(password, user.salt, user.passHash) : (await S.verifyPasswordAsync(password, S.DUMMY.salt, S.DUMMY.hash), false);
   if (!ok) {
     if (user) {
       user.failedLogins = (user.failedLogins || 0) + 1;
@@ -176,6 +183,11 @@ publicRouter.post('/auth/login', h(async (req, res) => {
     throw new HttpError(401, 'Correo o contraseña incorrectos');
   }
   user.failedLogins = 0;
+  // Contraseña guardada con el método antiguo: se vuelve a proteger con el actual (más fuerte)
+  if (S.needsRehash(user.salt)) {
+    const hp = await S.hashPasswordAsync(password);
+    Object.assign(user, { salt: hp.salt, passHash: hp.hash });
+  }
   if (user.blocked) { store.save(); throw new HttpError(403, 'Esta cuenta está desactivada. Contacta con el administrador.'); }
   if (user.totp) {
     const ticket = S.randomToken();
@@ -252,7 +264,7 @@ publicRouter.post('/auth/reset', h(async (req, res) => {
   const pw = String(req.body?.password || '');
   const policy = S.checkPasswordPolicy(pw);
   if (policy) throw new HttpError(400, policy);
-  const hp = S.hashPassword(pw);
+  const hp = await S.hashPasswordAsync(pw);
   Object.assign(user, { salt: hp.salt, passHash: hp.hash, passwordChangedAt: new Date().toISOString(), failedLogins: 0 });
   delete user.lockedUntil;
   delete user.mustChangePassword;

@@ -371,6 +371,12 @@ router.get('/me/export', (req, res) => {
   for (const k of ['categories', 'accounts', 'expenses', 'incomes', 'transfers', 'recurring', 'budgets', 'savings', 'savingMoves', 'receipts', 'notifications', 'securityLog', 'imports', 'importRules', 'importMappings']) {
     out[k] = mine(db[k], req).map(({ userId, ...x }) => x);
   }
+  // Queda registrado y se avisa por correo: si alguien usa un dispositivo ajeno desbloqueado, el dueño se entera
+  try {
+    require('./auth').logEvent(req.user, 'data_export', req);
+    store.save();
+    require('./mailer').send(require('./mailer').securityChangeEmail(req.user, 'Se ha descargado una copia completa de los datos de tu cuenta.')).catch(() => {});
+  } catch (e) { console.error('[exportación]', e.message); }
   res.setHeader('Content-Disposition', `attachment; filename="mis-datos-${D.ymd(D.today())}.json"`);
   res.json(out);
 });

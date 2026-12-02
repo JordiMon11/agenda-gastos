@@ -16,6 +16,7 @@ const dns = require('dns').promises;
 const os = require('os');
 const nodemailer = require('nodemailer');
 const { DATA_DIR } = require('./db');
+const V = require('./cifrado');
 
 const KEY_FILE = path.join(DATA_DIR, 'dkim-privada.pem');
 const QUEUE_FILE = path.join(DATA_DIR, 'cola-correo.json');
@@ -97,13 +98,16 @@ let queue = null;
 let timer = null;
 const loadQueue = () => {
   if (!queue) {
-    try { queue = JSON.parse(fs.readFileSync(QUEUE_FILE, 'utf8')); } catch { queue = []; }
+    try {
+      const raw = JSON.parse(fs.readFileSync(QUEUE_FILE, 'utf8'));
+      queue = V.isSealed(raw) ? V.openJson(raw, 'cola-correo').value : raw;
+    } catch { queue = []; }
   }
   return queue;
 };
 const saveQueue = () => {
   fs.mkdirSync(DATA_DIR, { recursive: true });
-  fs.writeFileSync(QUEUE_FILE, JSON.stringify(queue));
+  fs.writeFileSync(QUEUE_FILE, JSON.stringify(V.enabled() ? V.sealJson(queue, 'cola-correo') : queue), { mode: 0o600 }); // cifrada: lleva el contenido de los correos
 };
 
 function enqueue(msg, error) {

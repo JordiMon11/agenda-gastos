@@ -3,15 +3,16 @@
 //  • Los datos (/api) van siempre a la red primero; se guarda una copia y, si no hay conexión,
 //    se enseña la última copia (con la cabecera X-Sin-Conexion para que la app lo indique).
 //  • Lo que se apunta sin conexión lo guarda la propia app y lo envía al volver (ver app.js).
-const CACHE = 'agenda-gastos-v13';
-const API_CACHE = 'agenda-api-v1';
+const CACHE = 'agenda-gastos-v14';
+const API_CACHE = 'agenda-api-v2'; // v2: se descarta la copia anterior, que podía incluir datos de administración
 const SHELL = [
   '/', '/styles.css', '/app.js', '/plan.js', '/receipt.js', '/importar.js', '/dinero.js', '/theme.js', '/icons.js',
   '/vendor/chart.umd.js', '/fonts/inter-latin-standard-normal.woff2', '/manifest.webmanifest',
   '/icons/icon-192.png', '/icons/logo-96.png', '/icons/favicon-32.png',
 ];
 // Datos que NO se guardan nunca en el dispositivo
-const NO_CACHE = /^\/api\/(auth|cron|ci|admin\/gmail|2fa|me\/password|imports|receipts\/[^/]+\/image)/;
+// (seguridad, sesiones, administración, exportaciones completas, bancos y fotos de tickets)
+const NO_CACHE = /^\/api\/(auth|cron|ci|admin|2fa|me\/(password|export)|sessions|security-log|imports|banks|receipts\/[^/]+\/image)/;
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

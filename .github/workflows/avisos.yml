@@ -6,6 +6,7 @@ on:
   schedule:
     - cron: "*/30 * * * *"
   workflow_dispatch:
+permissions: {} # no necesita ningún permiso sobre el repositorio
 jobs:
   avisos:
     runs-on: ubuntu-latest

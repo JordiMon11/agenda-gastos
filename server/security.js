@@ -2,15 +2,31 @@
 const crypto = require('crypto');
 
 // ---------- Contraseñas (scrypt) ----------
-const SCRYPT = { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
-function hashPassword(pw, salt = crypto.randomBytes(16).toString('hex')) {
-  return { salt, hash: crypto.scryptSync(String(pw), salt, 64, SCRYPT).toString('hex') };
+// v2 (actual): N=2^17, r=8, p=1, lo que recomienda OWASP para scrypt. Las sales nuevas empiezan por «s2$».
+// v1 (antigua): N=2^14. Al entrar con una contraseña v1 se vuelve a calcular con v2 (needsRehash).
+const SCRYPT_V1 = { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
+const SCRYPT_V2 = { N: 131072, r: 8, p: 1, maxmem: 256 * 1024 * 1024 };
+const paramsOf = (salt) => (String(salt).startsWith('s2$') ? SCRYPT_V2 : SCRYPT_V1);
+const newSalt = () => 's2$' + crypto.randomBytes(16).toString('hex');
+function hashPassword(pw, salt = newSalt()) {
+  return { salt, hash: crypto.scryptSync(String(pw), salt, 64, paramsOf(salt)).toString('hex') };
 }
 function verifyPassword(pw, salt, hash) {
   const calc = Buffer.from(hashPassword(pw, salt).hash, 'hex');
-  const real = Buffer.from(hash, 'hex');
+  const real = Buffer.from(String(hash || ''), 'hex');
   return calc.length === real.length && crypto.timingSafeEqual(calc, real);
 }
+// Versiones asíncronas (no bloquean el servidor mientras calculan): para entrar, registrarse y restablecer
+const scryptAsync = (pw, salt) => new Promise((ok, ko) => crypto.scrypt(String(pw), salt, 64, paramsOf(salt), (e, k) => (e ? ko(e) : ok(k))));
+async function hashPasswordAsync(pw, salt = newSalt()) {
+  return { salt, hash: (await scryptAsync(pw, salt)).toString('hex') };
+}
+async function verifyPasswordAsync(pw, salt, hash) {
+  const calc = await scryptAsync(pw, salt);
+  const real = Buffer.from(String(hash || ''), 'hex');
+  return calc.length === real.length && crypto.timingSafeEqual(calc, real);
+}
+const needsRehash = (salt) => !String(salt).startsWith('s2$');
 // Hash de relleno para que comprobar un correo inexistente tarde lo mismo (evita adivinar qué correos existen)
 const DUMMY = hashPassword('relleno-que-nunca-coincide');
 function checkPasswordPolicy(pw) {
@@ -119,9 +135,10 @@ const SESSION_COOKIE = 'sid';
 const SESSION_DAYS = 30;
 function parseCookies(header = '') {
   const out = {};
-  for (const part of header.split(';')) {
+  for (const part of String(header).split(';')) {
     const i = part.indexOf('=');
-    if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+    if (i <= 0) continue;
+    try { out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim()); } catch {} // cookie mal formada: se ignora
   }
   return out;
 }
@@ -139,8 +156,12 @@ function securityHeaders(req, res, next) {
   res.setHeader(
     'Content-Security-Policy',
     "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; " +
-      "manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
+      "manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'" +
+      (req.secure ? '; upgrade-insecure-requests' : '')
   );
+  res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
+  res.setHeader('X-DNS-Prefetch-Control', 'off');
+  res.setHeader('Origin-Agent-Cluster', '?1');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'no-referrer');
@@ -158,6 +179,9 @@ function securityHeaders(req, res, next) {
 function csrfGuard(req, res, next) {
   if (['GET', 'HEAD', 'OPTIONS'].includes(req.method) || req.path === '/cron') return next();
   if (req.get('x-requested-with') !== 'agenda') return res.status(403).json({ error: 'Petición no permitida' });
+  // Los navegadores modernos dicen de dónde viene la petición: otra web no puede modificar datos
+  const site = req.get('sec-fetch-site');
+  if (site && site !== 'same-origin' && site !== 'none') return res.status(403).json({ error: 'Origen no permitido' });
   const origin = req.get('origin');
   if (origin) {
     try {
@@ -176,8 +200,18 @@ function deviceName(ua = '') {
   return `${app} en ${os}`;
 }
 
+// ---------- Límite general de peticiones por IP (frena robots y ataques de fuerza bruta) ----------
+function rateLimit({ name, max, windowMs, message = 'Demasiadas peticiones. Espera un momento y vuelve a intentarlo.' }) {
+  return (req, res, next) => {
+    const r = limiter({ key: `${name}:${clientIp(req)}`, max, windowMs });
+    if (r.ok) return next();
+    res.setHeader('Retry-After', String(Math.max(1, r.retryIn) * 60));
+    res.status(429).json({ error: message });
+  };
+}
+
 module.exports = {
-  hashPassword, verifyPassword, DUMMY, checkPasswordPolicy,
+  hashPassword, verifyPassword, hashPasswordAsync, verifyPasswordAsync, needsRehash, rateLimit, DUMMY, checkPasswordPolicy,
   randomToken, sha256, safeEqual, encrypt, decrypt, hasKey: () => !!KEY,
   newTotpSecret, verifyTotp, otpauthUrl, newRecoveryCodes, normalizeRecovery,
   limiter, resetLimit,
