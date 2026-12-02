@@ -71,6 +71,7 @@ app.use(S.securityHeaders);
 app.use('/api/receipts', express.json({ limit: '8mb' })); // fotos de tickets
 app.use('/api/imports', express.json({ limit: imports.JSON_LIMIT })); // extractos bancarios (solo en memoria)
 app.use(express.json({ limit: '200kb' }));
+app.use(require('./android').router); // app de Android: assetlinks y clave de firma para GitHub Actions
 app.use('/api', S.csrfGuard);
 app.use(express.static(path.join(ROOT, 'public'), {
   setHeaders: (res, p) => res.setHeader('Cache-Control', /\.(html|js|css|webmanifest)$/.test(p) ? 'no-cache' : 'public, max-age=604800'),
@@ -91,6 +92,7 @@ app.get('/healthz', (req, res) => res.json({ ok: true, cifrado: S.hasKey(), ento
 app.get('/api/public-config', (req, res) =>
   res.json({ downloadUrl: process.env.DESKTOP_DOWNLOAD_URL || 'https://github.com/JordiMon11/agenda-gastos/releases/latest/download/Agenda-Gastos-Setup.exe',
     releasesUrl: process.env.RELEASES_URL || 'https://github.com/JordiMon11/agenda-gastos/releases/latest',
+    androidUrl: process.env.ANDROID_DOWNLOAD_URL || 'https://github.com/JordiMon11/agenda-gastos/releases/latest/download/Agenda-Gastos.apk',
     announcements: avisos.active(false), maintenance: avisos.maintenance(), registrationOpen: !db.users.length || db.settings.registrationOpen !== false,
     environment: APP_ENV, persistent: store.persistent() })
 );

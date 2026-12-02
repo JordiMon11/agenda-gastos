@@ -958,6 +958,7 @@ async function renderSettings(el) {
 const IS_ELECTRON = /Electron/i.test(navigator.userAgent);
 const IS_STANDALONE = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const IS_IOS = /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const IS_ANDROID = /Android/i.test(navigator.userAgent);
 let installPrompt = null;
 let publicCfg = {};
 window.addEventListener('beforeinstallprompt', (e) => {
@@ -980,7 +981,8 @@ function renderAuthInstall() {
   if (!el || IS_ELECTRON || IS_STANDALONE) return;
   el.innerHTML = [
     installPrompt ? `<button type="button" class="btn sm" id="authInstallBtn">${ic('smartphone', 'sm')}Instalar la app</button>` : '',
-    publicCfg.downloadUrl ? `<a class="btn sm" href="${esc(publicCfg.downloadUrl)}">${ic('monitor', 'sm')}Descargar para Windows</a>` : '',
+    IS_ANDROID && publicCfg.androidUrl ? `<a class="btn sm" href="${esc(publicCfg.androidUrl)}">${ic('smartphone', 'sm')}Descargar app Android</a>` : '',
+    !IS_ANDROID && !IS_IOS && publicCfg.downloadUrl ? `<a class="btn sm" href="${esc(publicCfg.downloadUrl)}">${ic('monitor', 'sm')}Descargar para Windows</a>` : '',
     IS_IOS ? `<small>En iPhone: Compartir → «Añadir a pantalla de inicio»</small>` : '',
   ].join('');
   $('#authInstallBtn')?.addEventListener('click', doInstall);
@@ -991,10 +993,11 @@ async function renderDownload(el) {
   <div class="grid g3">
     <div class="card dl-card">
       <span class="ichip lg green">${ic('smartphone', 'xl')}</span><h3>Android</h3>
-      <p>Se instala como una app normal desde el navegador, con su icono y a pantalla completa.</p>
+      <p>App de verdad: aparece en tu lista de aplicaciones, se abre a pantalla completa y funciona sin conexión.</p>
       ${IS_STANDALONE ? `<span class="badge ok">${ic('circle-check')}Ya la usas como app</span>`
-        : installPrompt ? `<button class="btn primary" id="dlInstall">${ic('download', 'sm')}Instalar ahora</button>`
-        : '<ol class="steps"><li>Abre esta web en Chrome desde el móvil.</li><li>Toca el menú ⋮ de arriba a la derecha.</li><li>Elige «Instalar aplicación».</li></ol>'}
+        : `${publicCfg.androidUrl ? `<a class="btn primary" href="${esc(publicCfg.androidUrl)}">${ic('download', 'sm')}Descargar app (.apk)</a>` : ''}
+          <ol class="steps"><li>Pulsa «Descargar app» desde el móvil.</li><li>Abre el archivo descargado.</li><li>Si el móvil lo pide, pulsa «Ajustes» → «Permitir de esta fuente».</li><li>Pulsa «Instalar».</li></ol>
+          ${installPrompt ? `<button class="btn sm" id="dlInstall">${ic('smartphone', 'sm')}O instalarla desde Chrome</button>` : ''}`}
     </div>
     <div class="card dl-card">
       <span class="ichip lg">${ic('apple', 'xl')}</span><h3>iPhone y iPad</h3>
@@ -1007,7 +1010,7 @@ async function renderDownload(el) {
       ${IS_ELECTRON ? `<span class="badge ok">${ic('circle-check')}Ya la estás usando</span>`
         : publicCfg.downloadUrl ? `<a class="btn primary" href="${esc(publicCfg.downloadUrl)}">${ic('download', 'sm')}Descargar para Windows</a>
           ${publicCfg.releasesUrl ? `<a href="${esc(publicCfg.releasesUrl)}" target="_blank" rel="noopener" class="hint">Versiones para Mac y Linux ${ic('arrow-up-right', 'xs')}</a>` : ''}
-          <span class="hint">Si Windows avisa con «Windows protegió su PC», pulsa «Más información» y después «Ejecutar de todas formas».</span>`
+          <span class="hint">Se actualiza sola cuando hay una versión nueva. Si Windows avisa con «Windows protegió su PC», pulsa «Más información» y después «Ejecutar de todas formas».</span>`
         : '<span class="badge">Descarga aún no publicada</span>'}
       ${!IS_ELECTRON && installPrompt ? `<button class="btn sm" id="dlInstall2">${ic('monitor', 'sm')}O instalarla desde el navegador</button>` : ''}
     </div>

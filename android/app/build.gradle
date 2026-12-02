@@ -1,0 +1,52 @@
+plugins {
+    id 'com.android.application'
+}
+
+// Valores que pasa GitHub Actions al compilar (con valores por defecto para compilar a mano)
+def host = (project.findProperty('hostName') ?: 'agenda-gastos.onrender.com').toString()
+def vCode = (project.findProperty('versionCode') ?: '1').toString().toInteger()
+def vName = (project.findProperty('versionName') ?: '1.0.0').toString()
+
+android {
+    namespace 'com.agendagastos.app'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'com.agendagastos.app'
+        minSdk 21
+        targetSdk 34
+        versionCode vCode
+        versionName vName
+        manifestPlaceholders = [hostName: host, launchUrl: "https://${host}/#/dashboard"]
+        resValue 'string', 'assetStatements', """[{ \\"relation\\": [\\"delegate_permission/common.handle_all_urls\\"], \\"target\\": { \\"namespace\\": \\"web\\", \\"site\\": \\"https://${host}\\" } }]"""
+    }
+
+    signingConfigs {
+        release {
+            def ks = System.getenv('ANDROID_KEYSTORE_FILE')
+            if (ks) {
+                storeFile file(ks)
+                storeType 'pkcs12'
+                storePassword System.getenv('ANDROID_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('ANDROID_KEY_ALIAS') ?: 'agenda'
+                keyPassword System.getenv('ANDROID_KEYSTORE_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.5.0'
+}
