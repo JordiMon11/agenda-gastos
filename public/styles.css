@@ -1207,3 +1207,26 @@ dialog form { padding: 20px; }
 .adm-tools select { min-width: 170px; }
 .notice .notice-x { margin: -4px -6px -4px 0; flex-shrink: 0; }
 @media (max-width: 600px) { .adm-row { flex-wrap: wrap; } .adm-actions { width: 100%; justify-content: flex-end; } }
+
+/* Planificación: explicaciones y versión sencilla */
+.help-txt { display: flex; gap: 7px; align-items: flex-start; margin: -2px 0 14px; font-size: 13px; line-height: 1.55; color: var(--text-2); }
+.help-txt .i { flex-shrink: 0; margin-top: 3px; color: var(--primary); width: 14px; height: 14px; }
+.plan-intro { display: flex; gap: 12px; align-items: flex-start; margin-bottom: 18px; padding: 14px 16px; border-radius: 14px; background: var(--primary-soft); color: var(--text-2); font-size: 13.5px; line-height: 1.55; }
+.plan-intro > .i { color: var(--primary); margin-top: 2px; flex-shrink: 0; }
+.plan-intro b { color: var(--text); }
+.plan-intro ol { margin: 6px 0 0; padding-left: 18px; }
+.plan-intro li { margin: 2px 0; }
+.bm-simple { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 4px 0 14px; }
+.bm-simple small { display: block; color: var(--text-2); font-size: 12.5px; }
+.bm-simple b { font-size: 22px; letter-spacing: -.3px; }
+.bm-simple div:first-child b { font-size: 28px; }
+details.plan-more > summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+details.plan-more > summary::-webkit-details-marker { display: none; }
+details.plan-more > summary h3 { margin: 0; display: flex; align-items: center; gap: 8px; font-size: 15px; }
+details.plan-more[open] > summary { margin-bottom: 12px; }
+details.plan-more[open] > summary .muted { visibility: hidden; }
+.check-inline { display: inline-flex; gap: 8px; align-items: center; font-size: 13.5px; color: var(--text-2); cursor: pointer; }
+@media (max-width: 600px) { .bm-simple { grid-template-columns: 1fr 1fr; } .bm-simple div:first-child { grid-column: 1 / -1; } }
+.budget-main, .plan-more, #simCard { margin-bottom: 18px; }
+.check-inline { display: inline-flex !important; flex-direction: row !important; width: auto !important; }
+.check-inline input[type=checkbox] { width: 18px; height: 18px; min-height: 0; padding: 0; margin: 0; flex: none; accent-color: var(--primary); }

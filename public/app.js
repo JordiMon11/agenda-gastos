@@ -63,8 +63,12 @@ async function api(path, { method = 'GET', body } = {}) {
       body: body ? JSON.stringify(body) : undefined,
     });
   } catch {
-    throw new Error('Sin conexión con el servidor');
+    // Sin conexión: los gastos e ingresos se guardan en el dispositivo y se envían al volver
+    if (method !== 'GET' && OFFLINE_QUEUEABLE.test(path) && me) return queueOffline(path, method, body);
+    setOffline(true);
+    throw new Error(method === 'GET' ? 'Sin conexión con el servidor' : 'Sin conexión: esta acción necesita internet. Los gastos e ingresos sí puedes apuntarlos sin conexión.');
   }
+  if (method === 'GET' && path !== '/public-config') setOffline(r.headers.get('X-Sin-Conexion') === '1');
   const data = (r.headers.get('content-type') || '').includes('json') ? await r.json() : null;
   if (r.status === 401 && me && !path.startsWith('/auth') && !path.startsWith('/me/') && !path.startsWith('/2fa')) { showAuth(); throw new Error('Tu sesión ha caducado'); }
   if (r.status === 503 && data?.code === 'maintenance') {
@@ -75,6 +79,70 @@ async function api(path, { method = 'GET', body } = {}) {
   if (!r.ok) { const err = new Error(data?.error || 'No se pudo conectar con el servidor'); err.code = data?.code; throw err; }
   return data;
 }
+
+// ---------- Uso sin conexión ----------
+const OFFLINE_QUEUEABLE = /^\/(expenses|incomes)(\/[\w-]+)?$/;
+const PENDING_KEY = 'agenda_pendientes';
+let offlineMode = false;
+const pendingList = () => { try { return JSON.parse(localStorage.getItem(PENDING_KEY) || '[]'); } catch { return []; } };
+const savePending = (l) => { try { localStorage.setItem(PENDING_KEY, JSON.stringify(l)); } catch {} };
+const myPending = () => pendingList().filter((p) => p.userId === me?.id);
+function setOffline(on) {
+  if (offlineMode === on) return;
+  offlineMode = on;
+  renderBanners();
+  if (!on) syncPending();
+}
+function queueOffline(path, method, body) {
+  const l = pendingList();
+  l.push({ id: Date.now() + '-' + Math.random().toString(36).slice(2, 7), userId: me.id, path, method, body: body || null, at: new Date().toISOString() });
+  savePending(l);
+  offlineMode = true;
+  renderBanners();
+  setTimeout(() => toast('Sin conexión: guardado en este dispositivo. Se enviará solo al volver la conexión.'), 60);
+  return { queued: true, offline: true };
+}
+let syncing = false;
+async function syncPending() {
+  if (syncing || !me || !navigator.onLine) return;
+  const mine = myPending();
+  if (!mine.length) return;
+  syncing = true;
+  let sent = 0;
+  const failed = [];
+  try {
+    for (const p of mine) {
+      let r;
+      try {
+        r = await fetch('/api' + p.path, { method: p.method, credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'agenda' }, body: p.body ? JSON.stringify(p.body) : undefined });
+      } catch { break; } // sigue sin conexión: se reintenta más tarde
+      if (r.status >= 500 || r.status === 401) break;
+      if (!r.ok) failed.push(((await r.json().catch(() => null))?.error) || 'error');
+      else sent++;
+      savePending(pendingList().filter((x) => x.id !== p.id));
+    }
+  } finally { syncing = false; }
+  if (sent || failed.length) {
+    offlineMode = false;
+    renderBanners();
+    toast(failed.length ? `Se enviaron ${sent} cambios; ${failed.length} no se pudieron guardar (${failed[0]})` : `Conexión recuperada: ${sent} cambio${sent === 1 ? '' : 's'} enviado${sent === 1 ? '' : 's'}`, !!failed.length);
+    route();
+    refreshNotifs();
+  }
+}
+window.addEventListener('online', () => { syncPending(); if (me) route(); });
+window.addEventListener('offline', () => setOffline(true));
+setInterval(() => { if (myPending().length) syncPending(); }, 30_000);
+function offlineBannerHtml() {
+  const n = me ? myPending().length : 0;
+  if (!offlineMode && !n) return '';
+  const txt = offlineMode
+    ? `Sin conexión: estás viendo los últimos datos guardados en este dispositivo.${n ? ` Tienes ${n} cambio${n === 1 ? '' : 's'} pendiente${n === 1 ? '' : 's'} de enviar.` : ' Puedes seguir apuntando gastos e ingresos.'}`
+    : `Tienes ${n} cambio${n === 1 ? '' : 's'} hecho${n === 1 ? '' : 's'} sin conexión pendiente${n === 1 ? '' : 's'} de enviar.`;
+  return `<div class="notice warn offline-banner">${ic('globe', 'sm')}<span style="flex:1">${txt}</span>${n && !offlineMode ? `<button type="button" class="btn sm" data-sync-now>Enviar ahora</button>` : ''}</div>`;
+}
+document.addEventListener('click', (e) => { if (e.target.closest('[data-sync-now]')) syncPending(); });
+
 // Descarga un archivo de la API (p. ej. el Excel) usando la sesión
 async function download(path, fallbackName) {
   const r = await fetch('/api' + path, { credentials: 'same-origin' });
@@ -958,6 +1026,7 @@ async function renderSettings(el) {
 const IS_ELECTRON = /Electron/i.test(navigator.userAgent);
 const IS_STANDALONE = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const IS_IOS = /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const IS_ANDROID = /Android/i.test(navigator.userAgent);
 let installPrompt = null;
 let publicCfg = {};
 window.addEventListener('beforeinstallprompt', (e) => {
@@ -980,7 +1049,8 @@ function renderAuthInstall() {
   if (!el || IS_ELECTRON || IS_STANDALONE) return;
   el.innerHTML = [
     installPrompt ? `<button type="button" class="btn sm" id="authInstallBtn">${ic('smartphone', 'sm')}Instalar la app</button>` : '',
-    publicCfg.downloadUrl ? `<a class="btn sm" href="${esc(publicCfg.downloadUrl)}">${ic('monitor', 'sm')}Descargar para Windows</a>` : '',
+    IS_ANDROID && publicCfg.androidUrl ? `<a class="btn sm" href="${esc(publicCfg.androidUrl)}">${ic('smartphone', 'sm')}Descargar app Android</a>` : '',
+    !IS_ANDROID && !IS_IOS && publicCfg.downloadUrl ? `<a class="btn sm" href="${esc(publicCfg.downloadUrl)}">${ic('monitor', 'sm')}Descargar para Windows</a>` : '',
     IS_IOS ? `<small>En iPhone: Compartir → «Añadir a pantalla de inicio»</small>` : '',
   ].join('');
   $('#authInstallBtn')?.addEventListener('click', doInstall);
@@ -991,10 +1061,11 @@ async function renderDownload(el) {
   <div class="grid g3">
     <div class="card dl-card">
       <span class="ichip lg green">${ic('smartphone', 'xl')}</span><h3>Android</h3>
-      <p>Se instala como una app normal desde el navegador, con su icono y a pantalla completa.</p>
+      <p>App de verdad: aparece en tu lista de aplicaciones, se abre a pantalla completa y funciona sin conexión.</p>
       ${IS_STANDALONE ? `<span class="badge ok">${ic('circle-check')}Ya la usas como app</span>`
-        : installPrompt ? `<button class="btn primary" id="dlInstall">${ic('download', 'sm')}Instalar ahora</button>`
-        : '<ol class="steps"><li>Abre esta web en Chrome desde el móvil.</li><li>Toca el menú ⋮ de arriba a la derecha.</li><li>Elige «Instalar aplicación».</li></ol>'}
+        : `${publicCfg.androidUrl ? `<a class="btn primary" href="${esc(publicCfg.androidUrl)}">${ic('download', 'sm')}Descargar app (.apk)</a>` : ''}
+          <ol class="steps"><li>Pulsa «Descargar app» desde el móvil.</li><li>Abre el archivo descargado.</li><li>Si el móvil lo pide, pulsa «Ajustes» → «Permitir de esta fuente».</li><li>Pulsa «Instalar».</li></ol>
+          ${installPrompt ? `<button class="btn sm" id="dlInstall">${ic('smartphone', 'sm')}O instalarla desde Chrome</button>` : ''}`}
     </div>
     <div class="card dl-card">
       <span class="ichip lg">${ic('apple', 'xl')}</span><h3>iPhone y iPad</h3>
@@ -1007,7 +1078,7 @@ async function renderDownload(el) {
       ${IS_ELECTRON ? `<span class="badge ok">${ic('circle-check')}Ya la estás usando</span>`
         : publicCfg.downloadUrl ? `<a class="btn primary" href="${esc(publicCfg.downloadUrl)}">${ic('download', 'sm')}Descargar para Windows</a>
           ${publicCfg.releasesUrl ? `<a href="${esc(publicCfg.releasesUrl)}" target="_blank" rel="noopener" class="hint">Versiones para Mac y Linux ${ic('arrow-up-right', 'xs')}</a>` : ''}
-          <span class="hint">Si Windows avisa con «Windows protegió su PC», pulsa «Más información» y después «Ejecutar de todas formas».</span>`
+          <span class="hint">Se actualiza sola cuando hay una versión nueva. Si Windows avisa con «Windows protegió su PC», pulsa «Más información» y después «Ejecutar de todas formas».</span>`
         : '<span class="badge">Descarga aún no publicada</span>'}
       ${!IS_ELECTRON && installPrompt ? `<button class="btn sm" id="dlInstall2">${ic('monitor', 'sm')}O instalarla desde el navegador</button>` : ''}
     </div>
@@ -2093,7 +2164,7 @@ function renderBanners() {
     .map((a) => bannerHtml(a.text, a.type, a.dismissible ? a.id : null)).join('');
   const mnt = publicCfg.maintenance?.on ? bannerHtml(publicCfg.maintenance.message || 'La aplicación está en mantenimiento. Vuelve a intentarlo en un rato.', 'warn') : '';
   $('#authBanner').innerHTML = env + mnt + list(publicCfg.announcements);
-  $('#appBanner').innerHTML = env + (me?.isAdmin && publicCfg.maintenance?.on ? bannerHtml('Modo mantenimiento ACTIVADO: solo los administradores pueden usar la app. Desactívalo en Administración → Ajustes de la app.', 'warn') : '') + list(userAnnouncements);
+  $('#appBanner').innerHTML = env + offlineBannerHtml() + (me?.isAdmin && publicCfg.maintenance?.on ? bannerHtml('Modo mantenimiento ACTIVADO: solo los administradores pueden usar la app. Desactívalo en Administración → Ajustes de la app.', 'warn') : '') + list(userAnnouncements);
 }
 let userAnnouncements = [];
 async function refreshAnnouncements() {
@@ -2210,8 +2281,8 @@ const VIEWS = {
   calendario: ['Calendario', () => 'Gastos, ingresos y pagos previstos', renderCalendar],
   cuentas: ['Patrimonio', () => 'Cuánto dinero tienes, dónde está y cuánto puedes usar', (el) => renderAccounts(el), ['Nueva cuenta', () => accountForm()]],
   ahorros: ['Ahorros', () => 'Cuánto tienes guardado y para qué', renderSavings, ['Nueva hucha', () => savingForm()]],
-  presupuestos: ['Presupuestos', () => 'Cuánto puedes gastar y cómo vas este mes', (el) => renderBudgets(el), ['Nuevo presupuesto', () => budgetForm()]],
-  previsiones: ['Previsiones', () => 'Cuánto tendrás y si puedes permitirte una compra', (el) => renderForecast(el)],
+  presupuestos: ['Presupuestos', () => 'Pon un límite de gasto y mira cuánto te queda', (el) => renderBudgets(el), ['Nuevo presupuesto', () => budgetForm()]],
+  previsiones: ['Previsiones', () => 'Cuánto dinero tendrás en las próximas semanas', (el) => renderForecast(el)],
   asistente: ['Asistente IA', () => 'Pregunta lo que quieras sobre tu dinero', (el) => renderAssistant(el)],
   informes: ['Informes', () => 'Resumen de la semana, el mes o el año, listo para descargar', (el) => renderReports(el)],
   ajustes: ['General', () => 'Perfil, economía, avisos, apariencia, categorías y tus datos', renderSettings],
@@ -2283,6 +2354,8 @@ function showAuth() {
 }
 async function logout() {
   try { await api('/auth/logout', { method: 'POST' }); } catch {}
+  // Borra la copia de los datos guardada en el dispositivo (por si es un móvil compartido)
+  try { navigator.serviceWorker?.controller?.postMessage('borrar-datos'); } catch {}
   showAuth();
 }
 async function enter() {
@@ -2297,6 +2370,7 @@ async function enter() {
   route();
   refreshNotifs();
   refreshAnnouncements();
+  syncPending();
   api('/finance-settings').then((f) => { me.finance = f; me.onboarded = f.onboarded; if (!f.onboarded && !accs.length) setTimeout(onboarding, 600); }).catch(() => {});
   api('/recurring').then((recs) => { updateDueBadge(recs); notifyUpcoming(recs); }).catch(() => {});
 }
@@ -2407,7 +2481,7 @@ applyTheme(themePref());
 setAuthMode(false);
 if (IS_ELECTRON) $$('.nav-download').forEach((e) => e.classList.add('hidden'));
 fetch('/api/public-config').then((r) => r.json()).then((c) => { publicCfg = c; renderAuthInstall(); renderBanners(); setAuthMode(registering); }).catch(() => {});
-if ('serviceWorker' in navigator && !IS_ELECTRON) navigator.serviceWorker.register('/sw.js').catch(() => {});
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {}); // también en la app de escritorio: así funciona sin conexión
 const resetToken = /^#\/restablecer\?token=([\w-]+)/.exec(location.hash)?.[1];
 if (resetToken) { showAuth(); resetForm(resetToken); }
 else if (inviteToken) {

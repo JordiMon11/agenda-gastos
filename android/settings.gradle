@@ -1,0 +1,10 @@
+// App de Android de Agenda de Gastos (TWA: abre la web como una app instalada)
+pluginManagement {
+    repositories { google(); mavenCentral(); gradlePluginPortal() }
+}
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories { google(); mavenCentral() }
+}
+rootProject.name = "AgendaGastos"
+include ':app'

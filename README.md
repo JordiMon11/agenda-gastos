@@ -32,7 +32,7 @@ Un centro de control de tus finanzas personales. Todo funciona **gratis** y con 
 | Correo | **Gmail propio** (≈500/día, se configura desde la app), Brevo o servidor propio | Avisos y resúmenes semanales |
 | Avisos programados | **GitHub Actions** | Cada 30 min despierta el servidor y revisa los avisos |
 | Descargas de escritorio | **GitHub Releases** | Instaladores `.exe` / `.dmg` / `.AppImage` |
-| Móvil | **PWA** | Se instala desde el navegador (Android e iPhone) |
+| Móvil | **App de Android (.apk)** y PWA | Android: app instalable de verdad; iPhone: «Añadir a pantalla de inicio» |
 
 ## Publicarla en internet (paso a paso)
 
@@ -319,6 +319,13 @@ Se configura desde la propia app: **Administración → Ajustes de la app → Co
 - **Contraseña de aplicación**: más fácil, pero usa SMTP, que **Render gratis bloquea**. Sirve si la app corre en tu ordenador o en un servidor de pago.
 
 Las claves se guardan cifradas con `APP_SECRET`. Si Gmail está conectado, tiene prioridad sobre las demás formas de envío.
+
+## Apps instalables y uso sin conexión
+
+- **Windows**: `Agenda-Gastos-Setup.exe`. Se **actualiza sola**: al abrirla (y cada 4 horas) busca versiones nuevas en GitHub Releases, la descarga en segundo plano y la instala al cerrar o al pulsar «Reiniciar ahora».
+- **Android**: `Agenda-Gastos.apk`, una app de verdad (TWA) que abre la web a pantalla completa y aparece en la lista de aplicaciones. Se firma siempre con la misma clave, que se crea la primera vez y se guarda **cifrada en la base de datos**; solo los procesos de GitHub Actions de este repositorio (rama `main`) pueden pedirla, identificándose con un token OIDC firmado por GitHub. La web publica la huella en `/.well-known/assetlinks.json`.
+- **Publicación automática**: cada cambio en `desktop/` o `android/` que llega a `main` compila y publica una versión nueva (`v1.1.N`) con todos los instaladores. Las pull requests que tocan `android/` comprueban que compila.
+- **Sin conexión**: la app guarda en el dispositivo una copia de las pantallas y de los últimos datos vistos. Sin internet se abre igual y avisa arriba. Los **gastos e ingresos** que se apunten sin conexión se guardan en el dispositivo y se envían solos al volver la conexión. Al cerrar sesión se borra la copia de los datos.
 
 ## Correo propio sin límites (sin Brevo)
 

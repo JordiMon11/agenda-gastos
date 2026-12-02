@@ -1,17 +1,39 @@
-# Compila la app de escritorio (Windows, macOS y Linux) y la publica en "Releases".
-# Ejecútalo desde la pestaña Actions > "App de escritorio" > Run workflow.
+# Compila las apps instalables y las publica en "Releases":
+#   - Escritorio: Windows (.exe), macOS (.dmg) y Linux (.AppImage).
+#   - Android: Agenda-Gastos.apk (la web dentro de una app instalada de verdad).
+# Se ejecuta SOLO cada vez que cambia algo de las apps en la rama principal
+# (y también se puede lanzar a mano desde Actions > "App de escritorio" > Run workflow).
+# Las apps de Windows y Linux ya instaladas detectan la versión nueva y se actualizan solas
+# gracias a los archivos latest*.yml que se publican junto al instalador.
 name: App de escritorio
 on:
+  push:
+    branches: [main]
+    paths: ["desktop/**", "android/**", ".github/workflows/escritorio.yml"]
   workflow_dispatch:
     inputs:
       version:
-        description: "Versión (por ejemplo 1.0.0)"
-        required: true
-        default: "1.0.0"
+        description: "Versión (vacío = automática)"
+        required: false
+        default: ""
 permissions:
   contents: write
+concurrency:
+  group: escritorio
+  cancel-in-progress: false
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      v: ${{ steps.v.outputs.v }}
+    steps:
+      - id: v
+        run: |
+          V="${{ inputs.version }}"
+          if [ -z "$V" ]; then V="1.1.${{ github.run_number }}"; fi
+          echo "v=$V" >> "$GITHUB_OUTPUT"
   build:
+    needs: version
     strategy:
       matrix:
         os: [windows-latest, macos-latest, ubuntu-latest]
@@ -25,7 +47,7 @@ jobs:
         with:
           node-version: 22
       - run: npm ci
-      - run: npm version ${{ inputs.version }} --no-git-tag-version --allow-same-version
+      - run: npm version ${{ needs.version.outputs.v }} --no-git-tag-version --allow-same-version
       - name: Compilar
         shell: bash
         run: |
@@ -43,9 +65,72 @@ jobs:
             desktop/dist/*.exe
             desktop/dist/*.dmg
             desktop/dist/*.AppImage
+            desktop/dist/*.blockmap
+            desktop/dist/latest*.yml
           if-no-files-found: ignore
+  android:
+    needs: version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # para identificarse ante el servidor y recibir la clave de firma
+    env:
+      APP_URL: ${{ vars.APP_URL || 'https://agenda-gastos.onrender.com' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: Clave de firma (siempre la misma, guardada cifrada en el servidor)
+        run: |
+          set -euo pipefail
+          URL="${APP_URL%/}"
+          token() { curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=agenda-gastos" | jq -r .value; }
+          R=""
+          for i in $(seq 1 30); do
+            T=$(token)
+            R=$(curl -sS --max-time 120 -H "Authorization: Bearer $T" "$URL/ci/android-key" || true)
+            if echo "$R" | jq -e 'has("exists")' >/dev/null 2>&1; then break; fi
+            echo "Esperando a que el servidor esté listo ($i/30)…"; sleep 30
+          done
+          echo "$R" | jq -e 'has("exists")' >/dev/null || { echo "El servidor no responde"; exit 1; }
+          if [ "$(echo "$R" | jq -r .exists)" != "true" ]; then
+            echo "Primera vez: se crea la clave de firma"
+            PASS=$(openssl rand -hex 24)
+            keytool -genkeypair -keystore k.p12 -storetype PKCS12 -alias agenda -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$PASS" -keypass "$PASS" -dname "CN=Agenda de Gastos, O=Agenda de Gastos, C=ES" >/dev/null 2>&1
+            FP=$(keytool -list -v -keystore k.p12 -storetype PKCS12 -storepass "$PASS" -alias agenda | grep 'SHA256:' | head -1 | sed 's/.*SHA256: *//' | tr -d ' ')
+            T=$(token)
+            R=$(jq -n --arg k "$(base64 -w0 k.p12)" --arg p "$PASS" --arg f "$FP" '{keystore:$k,password:$p,alias:"agenda",fingerprint:$f}' \
+              | curl -sS --fail --max-time 120 -H "Authorization: Bearer $T" -H 'Content-Type: application/json' -d @- "$URL/ci/android-key")
+            rm -f k.p12
+          fi
+          P=$(echo "$R" | jq -r .password)
+          echo "::add-mask::$P"
+          echo "$R" | jq -r .keystore | base64 -d > "$RUNNER_TEMP/agenda.p12"
+          {
+            echo "ANDROID_KEYSTORE_FILE=$RUNNER_TEMP/agenda.p12"
+            echo "ANDROID_KEYSTORE_PASSWORD=$P"
+            echo "ANDROID_KEY_ALIAS=$(echo "$R" | jq -r .alias)"
+            echo "HOST_NAME=$(echo "$URL" | sed -E 's#^https?://##; s#/.*##')"
+          } >> "$GITHUB_ENV"
+          echo "Huella del certificado: $(echo "$R" | jq -r .fingerprint)"
+      - name: Compilar APK
+        run: gradle -p android assembleRelease --no-daemon -PhostName="$HOST_NAME" -PversionCode=${{ github.run_number }} -PversionName=${{ needs.version.outputs.v }}
+      - run: |
+          mkdir -p out && cp android/app/build/outputs/apk/release/app-release.apk out/Agenda-Gastos.apk
+          rm -f "$RUNNER_TEMP/agenda.p12"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-Android
+          path: out/Agenda-Gastos.apk
   release:
-    needs: build
+    needs: [version, build, android]
+    if: ${{ always() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -54,14 +139,14 @@ jobs:
           merge-multiple: true
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ inputs.version }}
-          name: Agenda de Gastos ${{ inputs.version }}
+          tag_name: v${{ needs.version.outputs.v }}
+          name: Agenda de Gastos ${{ needs.version.outputs.v }}
           make_latest: true
           files: out/*
           body: |
             Descarga la versión para tu ordenador:
-            - **Windows**: `Agenda-Gastos-Setup.exe`
+            - **Windows**: `Agenda-Gastos-Setup.exe` (se actualiza sola cuando sale una versión nueva)
             - **macOS**: `Agenda-Gastos.dmg` (clic derecho > Abrir la primera vez)
             - **Linux**: `Agenda-Gastos.AppImage`
 
-            En el móvil no hace falta descargar nada: abre la web y pulsa «Instalar aplicación».
+            - **Android**: `Agenda-Gastos.apk` (ábrelo en el móvil y pulsa «Instalar»)

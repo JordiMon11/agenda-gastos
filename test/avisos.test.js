@@ -124,3 +124,16 @@ test('modo mantenimiento: solo entran los administradores', async () => {
   await ADM('/admin/maintenance', { method: 'PUT', body: { on: false } });
   assert.equal((await USR2('/me')).status, 200);
 });
+
+test('los avisos del administrador llegan a la campana de cada usuario', async () => {
+  const a = (await ADM('/admin/announcements', { method: 'POST', body: { text: 'Mañana hay novedades', type: 'ok' } })).data.item;
+  const U = client(); // la sesión anterior se cerró con el modo mantenimiento
+  await U('/auth/login', { method: 'POST', body: { email: 'usu@prueba.test', password: 'Otra-clave-segura-72' } });
+  const n = (await U('/notifications')).data;
+  const mine = n.list.find((x) => x.key === `ann:${a.id}`);
+  assert.ok(mine, 'aparece en la campana');
+  assert.equal(mine.title, 'Novedades');
+  assert.equal(mine.body, 'Mañana hay novedades');
+  assert.equal(mine.read, false);
+  await ADM('/admin/announcements/' + a.id, { method: 'DELETE' });
+});

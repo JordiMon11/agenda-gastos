@@ -130,10 +130,13 @@ function budgetForm(b = {}, preset = {}) {
   });
 }
 const DISMISSED_SUG = 'agenda_sug_descartadas';
+// Explicación corta bajo el título de cada apartado
+const help = (t) => `<p class="help-txt">${ic('info', 'xs')}<span>${t}</span></p>`;
+const intro = (title, steps) => `<div class="plan-intro">${ic('lightbulb', 'sm')}<div><b>${title}</b><ol>${steps.map((x) => `<li>${x}</li>`).join('')}</ol></div></div>`;
 async function renderBudgets(el) {
   state.budMonth ||= monthKey(todayD());
   const isCur = state.budMonth === monthKey(todayD());
-  const [data, rep, hist] = await Promise.all([api('/budgets?month=' + state.budMonth), api('/reports/month?month=' + state.budMonth), api('/budgets/history')]);
+  const [data, hist] = await Promise.all([api('/budgets?month=' + state.budMonth), api('/budgets/history')]);
   budgetForm.existing = data.budgets;
   const general = data.budgets.find((b) => !b.categoryId);
   const catB = data.budgets.filter((b) => b.categoryId);
@@ -142,60 +145,62 @@ async function renderBudgets(el) {
   const sugs = data.suggestions.filter((s) => !dismissed.includes(s.categoryId || 'general'));
   const th = data.thresholds;
   const mDate = parse(state.budMonth + '-01');
-  const paceTxt = (b) => (b.pace && isCur ? (b.pace > 1.1 ? `${ic('trending-up', 'xs')}Vas un ${Math.round((b.pace - 1) * 100)} % más rápido de lo previsto` : `${ic('circle-check', 'xs')}Vas a buen ritmo`) : '');
+  // El ritmo solo tiene sentido a partir del día 7 (antes cualquier compra lo dispara)
+  const paceTxt = (b) => (b.pace && isCur && todayD().getDate() >= 7 ? (b.pace > 1.1 ? `${ic('trending-up', 'xs')}Estás gastando más rápido de lo normal` : `${ic('circle-check', 'xs')}Vas a buen ritmo`) : '');
   el.innerHTML = `
   <div class="toolbar">
     <div class="month-nav"><button class="icon-btn" id="bPrev">${ic('chevron-left')}</button><span class="lbl">${cap(monthName(mDate))}</span><button class="icon-btn" id="bNext">${ic('chevron-right')}</button></div>
     <div class="grow"></div>
-    <button class="btn" id="bTh">${ic('sliders-horizontal', 'sm')}Avisos</button>
+    <button class="btn" id="bTh">${ic('sliders-horizontal', 'sm')}Cuándo avisarme</button>
   </div>
-  <div class="grid g3">
-    <div class="card span2 budget-main">
-      ${general ? `
-      <div class="card-head"><h3>${ic('target', 'sm')}Presupuesto general</h3><span class="badge lvl-${general.level.key}">${general.level.label}</span></div>
-      <div class="bm-row">
-        <div><small>Presupuesto</small><b>${eur(general.amount)}</b></div>
-        <div><small>Gastado</small><b>${eur(general.spent)}</b></div>
-        <div><small>Disponible</small><b class="${general.remaining < 0 ? 'neg' : 'pos'}">${eur(general.remaining)}</b></div>
-        <div><small>Consumido</small><b>${general.percent} %</b></div>
-        <div><small>Ahorro conseguido</small><b class="${rep.balance < 0 ? 'neg' : ''}">${eur(rep.balance)}</b></div>
+  ${!data.budgets.length ? intro('¿Para qué sirven los presupuestos?', ['Decides cuánto quieres gastar como máximo al mes (en total o en una categoría, por ejemplo «Supermercado»).', 'La app suma tus gastos y te enseña cuánto te queda.', 'Si te acercas al límite, te avisa en la campana 🔔.']) : ''}
+  <div class="card budget-main">
+    <div class="card-head"><h3>${ic('target', 'sm')}Límite del mes</h3>${general ? `<span class="badge lvl-${general.level.key}">${general.level.label}</span>` : ''}</div>
+    ${help('Lo máximo que quieres gastar este mes entre todo. La barra se llena con tus gastos: verde va bien, naranja cuidado y rojo te has pasado.')}
+    ${general ? `
+      <div class="bm-simple">
+        <div><small>Te queda</small><b class="${general.remaining < 0 ? 'neg' : 'pos'}">${eur(general.remaining)}</b></div>
+        <div><small>Has gastado</small><b>${eur(general.spent)}</b></div>
+        <div><small>Tu límite</small><b>${eur(general.amount)}</b></div>
       </div>
       ${bar(general.percent, general.level.key)}
-      <div class="bm-foot"><span>${paceTxt(general)}</span>${general.projected ? `<span>Previsión a fin de mes: <b>${eur(general.projected)}</b></span>` : ''}
-        <span class="acts"><button class="icon-btn sm" data-edit="${general.id}">${ic('pencil', 'sm')}</button><button class="icon-btn sm danger" data-del="${general.id}">${ic('trash-2', 'sm')}</button></span></div>`
-      : emptyHtml('target', 'Sin presupuesto general', 'Pon un límite de gasto para todo el mes y te avisaremos si te acercas.', `<button class="btn primary sm" id="bGen">${ic('plus', 'sm')}Crear presupuesto general</button>`)}
-    </div>
-    <div class="card"><div class="card-head"><h3>${ic('gauge', 'sm')}Cómo leer los colores</h3></div>
-      <div class="lvl-legend">
-        <div><span class="dot" style="background:${LEVEL_COLOR.ok}"></span>Correcto<small>menos del ${th[0]} %</small></div>
-        <div><span class="dot" style="background:${LEVEL_COLOR.watch}"></span>Seguimiento<small>${th[0]}–${th[1] - 1} %</small></div>
-        <div><span class="dot" style="background:${LEVEL_COLOR.caution}"></span>Precaución<small>${th[1]}–${th[2] - 1} %</small></div>
-        <div><span class="dot" style="background:${LEVEL_COLOR.alert}"></span>Alerta<small>${th[2]}–99 %</small></div>
-        <div><span class="dot" style="background:${LEVEL_COLOR.over}"></span>Superado<small>100 % o más</small></div>
-      </div></div>
+      <div class="bm-foot"><span>${general.percent} % usado${paceTxt(general) ? ' · ' + paceTxt(general) : ''}</span>${general.projected && isCur && todayD().getDate() >= 7 ? `<span>Si sigues así, acabarás el mes en <b>${eur(general.projected)}</b></span>` : ''}
+        <span class="acts"><button class="icon-btn sm" data-edit="${general.id}" title="Cambiar límite">${ic('pencil', 'sm')}</button><button class="icon-btn sm danger" data-del="${general.id}" title="Quitar">${ic('trash-2', 'sm')}</button></span></div>`
+      : emptyHtml('target', 'Aún no tienes un límite', 'Pon cuánto quieres gastar como máximo este mes y te avisaremos si te acercas.', `<button class="btn primary sm" id="bGen">${ic('plus', 'sm')}Poner un límite</button>`)}
   </div>
   <div class="card">
-    <div class="card-head"><h3>${ic('tag', 'sm')}Por categoría</h3><span class="badge">${catB.length}</span></div>
+    <div class="card-head"><h3>${ic('tag', 'sm')}Límites por categoría</h3><span class="badge">${catB.length}</span></div>
+    ${help('Igual que arriba, pero para una sola cosa: por ejemplo, no gastar más de 300 € en supermercado. Pulsa «Nuevo presupuesto» para crear uno.')}
     <div class="budget-list" id="bList">${catB.map((b) => `<div class="bl-item">
       ${catIc(b.category || NO_CAT, 'sm')}
       <div class="main"><div class="bl-top"><b>${esc(b.category?.name || '—')}</b><span class="badge lvl-${b.level.key}">${b.level.label}</span></div>
         ${bar(b.percent, b.level.key)}
-        <small>${eur(b.spent)} de ${eur(b.amount)} · ${b.remaining >= 0 ? `quedan ${eur(b.remaining)}` : `<span class="neg">${eur(-b.remaining)} por encima</span>`}${b.projected ? ` · previsión ${eur(b.projected)}` : ''}</small></div>
+        <small>${eur(b.spent)} de ${eur(b.amount)} · ${b.remaining >= 0 ? `te quedan <b>${eur(b.remaining)}</b>` : `<span class="neg">te has pasado ${eur(-b.remaining)}</span>`}</small></div>
       <div class="pct">${b.percent}%</div>
       <div class="row-actions"><button class="icon-btn sm" data-edit="${b.id}">${ic('pencil', 'sm')}</button><button class="icon-btn sm danger" data-del="${b.id}">${ic('trash-2', 'sm')}</button></div>
     </div>`).join('') || emptyHtml('tag', 'Sin presupuestos por categoría', 'Crea uno o acepta las propuestas de abajo.')}</div>
   </div>
   ${sugs.length ? `<div class="card"><div class="card-head"><h3>${ic('sparkles', 'sm')}Presupuestos sugeridos</h3><span class="badge primary">Según tus últimos ${sugs[0].months} mes${sugs[0].months === 1 ? '' : 'es'}</span></div>
-    <p class="set-desc">Calculados con tu gasto medio real. Nada cambia hasta que tú lo aceptes.</p>
+    ${help('La app mira lo que sueles gastar y te propone un límite razonable. No cambia nada hasta que pulses «Aceptar».')}
     <div class="list" id="sugList">${sugs.map((s, i) => `<div class="li">${s.categoryId ? catIc(catOf(s.categoryId), 'sm') : `<span class="ichip sm">${ic('target', 'sm')}</span>`}
       <div class="main"><b>${esc(s.name)}</b><small>Gastas de media ${eur(s.average)} · te proponemos ${eur(s.suggested)}</small></div>
       <div class="sug-acts"><button class="btn sm primary" data-acc="${i}">${ic('check', 'sm')}Aceptar</button><button class="btn sm" data-mod="${i}">Modificar</button><button class="icon-btn sm" data-rej="${i}" title="Rechazar">${ic('x', 'sm')}</button></div></div>`).join('')}</div></div>` : ''}
+  <details class="card plan-more" ${state.budHistOpen ? 'open' : ''} id="bHistBox"><summary><h3>${ic('chart-column', 'sm')}Cómo te ha ido otros meses</h3><span class="muted">Ver</span></summary>
+  ${help('Lo que gastaste cada mes (barras) comparado con tu límite (línea roja), y cuántos límites cumpliste.')}
   <div class="grid g3">
-    <div class="card span2"><div class="card-head"><h3>${ic('chart-column', 'sm')}Historial</h3><span class="badge">Últimos 6 meses</span></div><div class="chart-box sm"><canvas id="cBHist"></canvas></div></div>
-    <div class="card"><div class="card-head"><h3>${ic('history', 'sm')}Cumplimiento</h3></div>
+    <div class="span2"><div class="chart-box sm"><canvas id="cBHist"></canvas></div>
+      <div class="lvl-legend" style="margin-top:12px">
+        <div><span class="dot" style="background:${LEVEL_COLOR.ok}"></span>Bien<small>menos del ${th[0]} %</small></div>
+        <div><span class="dot" style="background:${LEVEL_COLOR.watch}"></span>Seguimiento<small>${th[0]}–${th[1] - 1} %</small></div>
+        <div><span class="dot" style="background:${LEVEL_COLOR.caution}"></span>Precaución<small>${th[1]}–${th[2] - 1} %</small></div>
+        <div><span class="dot" style="background:${LEVEL_COLOR.alert}"></span>Alerta<small>${th[2]}–99 %</small></div>
+        <div><span class="dot" style="background:${LEVEL_COLOR.over}"></span>Superado<small>100 % o más</small></div>
+      </div></div>
+    <div>
       <div class="list">${hist.months.filter((m) => m.total).map((m) => `<div class="li"><div class="main"><b>${esc(m.label)}</b><small>${m.met} cumplido${m.met === 1 ? '' : 's'} · ${m.over} superado${m.over === 1 ? '' : 's'}</small></div><div class="amt">${Math.round((m.met / m.total) * 100)}%</div></div>`).join('') || emptyHtml('history', 'Aún sin historial', '')}</div>
       ${hist.mostExceeded.length ? `<p class="set-desc" style="margin-top:12px">Lo que más se supera: <b>${hist.mostExceeded.slice(0, 3).map((x) => `${esc(x.name)} (${x.times})`).join(', ')}</b></p>` : ''}</div>
-  </div>`;
+  </div></details>`;
+  $('#bHistBox').ontoggle = (e) => { state.budHistOpen = e.target.open; };
   const go = (n) => { state.budMonth = monthKey(new Date(mDate.getFullYear(), mDate.getMonth() + n, 1)); route(); };
   $('#bPrev').onclick = () => go(-1);
   $('#bNext').onclick = () => go(1);
@@ -233,7 +238,7 @@ function thresholdsForm(th) {
   openModal({
     title: 'Avisos de presupuesto',
     icon: 'sliders-horizontal',
-    html: `<p class="set-desc">Elige a partir de qué porcentaje cambia el estado de tus presupuestos. Te avisaremos al llegar a «Precaución», «Alerta» y al superarlo.</p>
+    html: `<p class="set-desc">Elige cuándo quieres que te avisemos. Por ejemplo, con «Alerta desde 90 %» te avisaremos en la campana 🔔 cuando hayas gastado el 90 % de un límite. Si no sabes qué poner, deja los valores como están.</p>
       <div class="row3">
         <label class="field">Seguimiento desde<div class="input-money"><input name="t0" type="number" min="1" max="98" required value="${th[0]}"><span>%</span></div></label>
         <label class="field">Precaución desde<div class="input-money"><input name="t1" type="number" min="2" max="98" required value="${th[1]}"><span>%</span></div></label>
@@ -254,43 +259,49 @@ async function renderForecast(el) {
   state.fcH ||= 90;
   const c = fc.confidence;
   const eom = fc.checkpoints.find((x) => x.key === 'eom');
+  state.fcScen ??= false;
   el.innerHTML = `
-  ${fc.hasAccounts ? '' : `<div class="notice warn" style="margin-bottom:16px">${ic('triangle-alert', 'sm')}<span>No has añadido tus cuentas, así que la previsión parte de 0 €. <a href="#/cuentas">Añade tus cuentas</a> para que sea real.</span></div>`}
-  <div class="grid g4 stats">
-    <div class="card stat"><div class="top"><span class="label">Saldo actual</span><span class="ichip">${ic('landmark')}</span></div><div><div class="value">${eur(fc.balance)}</div><div class="sub">${eur(fc.variablePerDay)}/día de gasto variable</div></div></div>
-    <div class="card stat"><div class="top"><span class="label">Fin de mes</span><span class="ichip ${eom.realistic < 0 ? 'red' : 'green'}">${ic('calendar-check')}</span></div><div><div class="value">${eur(eom.realistic)}</div><div class="sub">Entre ${eurShort(eom.pessimistic)} y ${eurShort(eom.optimistic)}</div></div></div>
-    <div class="card stat"><div class="top"><span class="label">Saldo mínimo previsto</span><span class="ichip ${fc.minimum.balance < 0 ? 'red' : 'amber'}">${ic('trending-down')}</span></div><div><div class="value">${eur(fc.minimum.balance)}</div><div class="sub">El ${fmtDate(fc.minimum.date, { day: 'numeric', month: 'long' })}</div></div></div>
-    <div class="card stat"><div class="top"><span class="label">Fiabilidad</span><span class="ichip ${c.score >= 70 ? 'green' : c.score >= 40 ? 'amber' : 'red'}">${ic('gauge')}</span></div><div><div class="value">${c.label}</div><div class="progress thin" style="margin-top:9px"><div style="width:${c.score}%"></div></div></div></div>
+  ${fc.hasAccounts ? '' : `<div class="notice warn" style="margin-bottom:16px">${ic('triangle-alert', 'sm')}<span>No has añadido tus cuentas, así que la previsión empieza en 0 €. <a href="#/cuentas">Añade tus cuentas</a> para que sea real.</span></div>`}
+  ${intro('¿Qué es la previsión?', ['La app mira tu dinero de hoy, tus ingresos y tus pagos fijos.', 'Calcula, según lo que sueles gastar, cuánto tendrás en las próximas semanas.', 'Así ves con tiempo si vas a ir justo y si puedes permitirte una compra.'])}
+  <div class="grid g3 stats">
+    <div class="card stat"><div class="top"><span class="label">Hoy tienes</span><span class="ichip">${ic('landmark')}</span></div><div><div class="value">${eur(fc.balance)}</div><div class="sub">Sumando todas tus cuentas</div></div></div>
+    <div class="card stat"><div class="top"><span class="label">A fin de mes tendrás</span><span class="ichip ${eom.realistic < 0 ? 'red' : 'green'}">${ic('calendar-check')}</span></div><div><div class="value">${eur(eom.realistic)}</div><div class="sub">Aproximadamente, si sigues como hasta ahora</div></div></div>
+    <div class="card stat"><div class="top"><span class="label">Tu momento más justo</span><span class="ichip ${fc.minimum.balance < 0 ? 'red' : 'amber'}">${ic('trending-down')}</span></div><div><div class="value">${eur(fc.minimum.balance)}</div><div class="sub">Será el ${fmtDate(fc.minimum.date, { day: 'numeric', month: 'long' })}</div></div></div>
   </div>
-  ${c.notes.length ? `<div class="notice" style="margin-bottom:16px">${ic('info', 'sm')}<span>${c.notes.map(esc).join(' ')} Las previsiones son estimaciones, no certezas.</span></div>` : ''}
+  <p class="help-txt" style="margin:-4px 0 16px">${ic('gauge', 'xs')}<span>Fiabilidad de la previsión: <b>${c.label.toLowerCase()}</b>. ${c.notes.map(esc).join(' ')} Es una estimación, no una certeza.</span></p>
   <div class="card">
-    <div class="card-head"><h3>${ic('chart-line', 'sm')}Evolución del saldo</h3>
-      <div class="seg sm" id="fcH"><button data-h="30">30 días</button><button data-h="90">3 meses</button><button data-h="180">6 meses</button></div></div>
+    <div class="card-head"><h3>${ic('chart-line', 'sm')}Cómo irá tu dinero</h3>
+      <div class="seg sm" id="fcH"><button data-h="30">1 mes</button><button data-h="90">3 meses</button><button data-h="180">6 meses</button></div></div>
+    ${help('La línea gris es lo que ya ha pasado y la azul lo que probablemente pasará. Si baja de 0, te quedarías en números rojos ese día.')}
     <div class="chart-box lg"><canvas id="cFc"></canvas></div>
-    <div class="fc-legend"><span><i style="background:var(--text-2)"></i>Histórico</span><span><i style="background:var(--primary)"></i>Realista</span><span><i class="dash" style="border-color:var(--success)"></i>Optimista</span><span><i class="dash" style="border-color:var(--danger)"></i>Pesimista</span></div>
-  </div>
-  <div class="grid g3">
-    <div class="card span2"><div class="card-head"><h3>${ic('calendar-range', 'sm')}Previsión por plazos</h3></div>
-      <div class="xl-wrap"><table class="xl fc-table"><thead><tr><th>Plazo</th><th>Fecha</th><th class="num">Pesimista</th><th class="num">Realista</th><th class="num">Optimista</th></tr></thead>
-      <tbody>${fc.checkpoints.map((p) => `<tr><td><b>${p.label}</b></td><td>${fmtDate(p.date, { day: 'numeric', month: 'short', year: 'numeric' })}</td><td class="num">${bal(p.pessimistic)}</td><td class="num"><b>${bal(p.realistic)}</b></td><td class="num">${bal(p.optimistic)}</td></tr>`).join('')}</tbody></table></div>
-      <p class="set-desc" style="margin-top:10px"><b>Optimista:</b> reduces un 15 % tus gastos variables. <b>Realista:</b> mantienes tu ritmo. <b>Pesimista:</b> gastas un 20 % más y cobras un 10 % menos.</p></div>
-    <div class="card"><div class="card-head"><h3>${ic('bell-ring', 'sm')}Alertas</h3></div>
-      <div class="alert-list">${fc.alerts.map((a) => `<div class="notice ${a.level === 'danger' ? 'danger' : a.level === 'warn' ? 'warn' : a.level === 'ok' ? 'ok' : ''}">${ic(a.level === 'danger' || a.level === 'warn' ? 'triangle-alert' : a.level === 'ok' ? 'lightbulb' : 'info', 'sm')}<span>${esc(a.text)}</span></div>`).join('') || emptyHtml('circle-check', 'Todo en orden', '')}</div></div>
+    <label class="check-inline" style="margin-top:10px"><input type="checkbox" id="fcScen" ${state.fcScen ? 'checked' : ''}> Ver también el mejor y el peor caso</label>
+    ${state.fcScen ? `<p class="help-txt">${ic('info', 'xs')}<span><b style="color:var(--success)">Mejor caso:</b> gastas un 15 % menos. <b style="color:var(--danger)">Peor caso:</b> gastas un 20 % más y cobras un 10 % menos.</span></p>` : ''}
   </div>
   <div class="grid g2">
-    <div class="card" id="simCard"><div class="card-head"><h3>${ic('calculator', 'sm')}¿Puedo permitirme esta compra?</h3></div>
-      <form id="simForm" class="sim-form">
-        <div class="row"><label class="field">¿Qué quieres comprar?<input name="name" maxlength="80" placeholder="Ej: Portátil" required></label>
-          <label class="field">Precio<div class="input-money"><input name="price" type="number" step="0.01" min="0.01" inputmode="decimal" required placeholder="0,00"><span>€</span></div></label></div>
-        <div class="row"><label class="field">Fecha prevista<input name="date" type="date" required value="${ymd(todayD())}" min="${ymd(todayD())}"></label>
-          <label class="field">Tipo de pago<select name="monthly"><option value="">Pago único</option><option value="1">Cada mes</option></select></label></div>
-        <button class="btn primary full">${ic('calculator', 'sm')}Calcular</button>
-      </form>
-      <div id="simOut"></div></div>
+    <div class="card"><div class="card-head"><h3>${ic('bell-ring', 'sm')}Avisos</h3></div>
+      ${help('Cosas a las que conviene prestar atención. También te llegan a la campana 🔔 de arriba.')}
+      <div class="alert-list">${fc.alerts.map((a) => `<div class="notice ${a.level === 'danger' ? 'danger' : a.level === 'warn' ? 'warn' : a.level === 'ok' ? 'ok' : ''}">${ic(a.level === 'danger' || a.level === 'warn' ? 'triangle-alert' : a.level === 'ok' ? 'lightbulb' : 'info', 'sm')}<span>${esc(a.text)}</span></div>`).join('') || emptyHtml('circle-check', 'Todo en orden', 'No vemos nada preocupante en tus próximas semanas.')}</div></div>
     <div class="card"><div class="card-head"><h3>${ic('calendar-clock', 'sm')}Próximos 30 días</h3></div>
+      ${help('Los cobros y pagos que ya sabemos que van a llegar (nóminas, recibos, suscripciones…).')}
       <div class="list">${fc.upcoming.map((e) => `<div class="li"><span class="ichip sm ${e.type === 'income' ? 'green' : e.type === 'bill' ? '' : 'amber'}">${ic(e.type === 'income' ? 'hand-coins' : e.type === 'bill' ? 'repeat' : 'shopping-bag', 'sm')}</span>
-        <div class="main"><b>${esc(e.name)}</b><small>${cap(fmtDate(e.date, { weekday: 'long', day: 'numeric', month: 'long' }))}</small></div><div class="amt">${signed(e.amount)}</div></div>`).join('') || emptyHtml('calendar-clock', 'Nada previsto', 'Añade tus pagos fijos y tus ingresos mensuales en Ajustes.')}</div></div>
-  </div>`;
+        <div class="main"><b>${esc(e.name)}</b><small>${cap(fmtDate(e.date, { weekday: 'long', day: 'numeric', month: 'long' }))}</small></div><div class="amt">${signed(e.amount)}</div></div>`).join('') || emptyHtml('calendar-clock', 'Nada previsto', 'Añade tus pagos fijos y tus ingresos mensuales para verlos aquí.')}</div></div>
+  </div>
+  <div class="card" id="simCard"><div class="card-head"><h3>${ic('calculator', 'sm')}¿Puedo permitirme esta compra?</h3></div>
+    ${help('Escribe qué quieres comprar y cuánto cuesta. Te diremos si podrás pagarlo sin quedarte sin dinero antes de cobrar.')}
+    <form id="simForm" class="sim-form">
+      <div class="row"><label class="field">¿Qué quieres comprar?<input name="name" maxlength="80" placeholder="Ej: Portátil" required></label>
+        <label class="field">Precio<div class="input-money"><input name="price" type="number" step="0.01" min="0.01" inputmode="decimal" required placeholder="0,00"><span>€</span></div></label></div>
+      <div class="row"><label class="field">¿Cuándo?<input name="date" type="date" required value="${ymd(todayD())}" min="${ymd(todayD())}"></label>
+        <label class="field">¿Cómo lo pagas?<select name="monthly"><option value="">De una vez</option><option value="1">Cada mes (cuota)</option></select></label></div>
+      <button class="btn primary full">${ic('calculator', 'sm')}Comprobar</button>
+    </form>
+    <div id="simOut"></div></div>
+  <details class="card plan-more"><summary><h3>${ic('calendar-range', 'sm')}Detalle por plazos</h3><span class="muted">Ver</span></summary>
+    ${help('Cuánto tendrás en cada fecha. «Probable» es lo más realista; los otros dos son el mejor y el peor caso.')}
+    <div class="xl-wrap"><table class="xl fc-table"><thead><tr><th>Cuándo</th><th>Fecha</th><th class="num">Peor caso</th><th class="num">Probable</th><th class="num">Mejor caso</th></tr></thead>
+    <tbody>${fc.checkpoints.map((p) => `<tr><td><b>${p.label}</b></td><td>${fmtDate(p.date, { day: 'numeric', month: 'short', year: 'numeric' })}</td><td class="num">${bal(p.pessimistic)}</td><td class="num"><b>${bal(p.realistic)}</b></td><td class="num">${bal(p.optimistic)}</td></tr>`).join('')}</tbody></table></div>
+  </details>`;
+  $('#fcScen').onchange = (e) => { state.fcScen = e.target.checked; route(); };
   const draw = () => {
     charts.forEach((x) => x.destroy());
     charts = [];
@@ -306,10 +317,12 @@ async function renderForecast(el) {
       data: {
         labels: labels.map((d) => fmtDate(d)),
         datasets: [
-          { label: 'Histórico', data: arr(hist, 'balance'), borderColor: cssVar('--text-2'), borderWidth: 2, pointRadius: 0, tension: 0.25 },
-          { label: 'Optimista', data: arr(fut, 'optimistic'), borderColor: cssVar('--success'), borderDash: [5, 5], borderWidth: 1.5, pointRadius: 0, tension: 0.25 },
-          { label: 'Pesimista', data: arr(fut, 'pessimistic'), borderColor: cssVar('--danger'), borderDash: [5, 5], borderWidth: 1.5, pointRadius: 0, tension: 0.25 },
-          { label: 'Realista', data: arr(fut, 'realistic'), borderColor: cssVar('--primary'), backgroundColor: cssVar('--primary') + '18', fill: 'origin', borderWidth: 2.5, pointRadius: 0, tension: 0.25 },
+          { label: 'Hasta hoy', data: arr(hist, 'balance'), borderColor: cssVar('--text-2'), borderWidth: 2, pointRadius: 0, tension: 0.25 },
+          ...(state.fcScen ? [
+            { label: 'Mejor caso', data: arr(fut, 'optimistic'), borderColor: cssVar('--success'), borderDash: [5, 5], borderWidth: 1.5, pointRadius: 0, tension: 0.25 },
+            { label: 'Peor caso', data: arr(fut, 'pessimistic'), borderColor: cssVar('--danger'), borderDash: [5, 5], borderWidth: 1.5, pointRadius: 0, tension: 0.25 },
+          ] : []),
+          { label: 'Probable', data: arr(fut, 'realistic'), borderColor: cssVar('--primary'), backgroundColor: cssVar('--primary') + '18', fill: 'origin', borderWidth: 2.5, pointRadius: 0, tension: 0.25 },
         ],
       },
       options: {
@@ -639,7 +652,7 @@ function receiptDetail(r) {
 }
 
 // ================= AVISOS =================
-const NOTIF_IC = { bill: 'calendar-clock', budget: 'target', anomaly: 'circle-alert', forecast: 'chart-line', weekly: 'calendar-range', monthly: 'file-text', goal: 'trophy' };
+const NOTIF_IC = { announcement: 'megaphone', bank: 'landmark', bill: 'calendar-clock', budget: 'target', anomaly: 'circle-alert', forecast: 'chart-line', weekly: 'calendar-range', monthly: 'file-text', goal: 'trophy' };
 let notifCache = { unread: 0, list: [] };
 async function refreshNotifs() {
   try { notifCache = await api('/notifications'); } catch { return; }
@@ -655,7 +668,7 @@ async function openNotifs() {
     html: `${l.length ? `<div class="notif-acts"><button type="button" class="btn sm" id="nRead">${ic('check-check', 'sm')}Marcar como leídos</button><button type="button" class="btn sm ghost" id="nClear">${ic('eraser', 'sm')}Borrar leídos</button></div>` : ''}
       <div class="notif-list">${l.map((n) => `<a class="notif ${n.read ? '' : 'unread'} ${n.level}" href="${esc(n.link || '#/dashboard')}" data-id="${n.id}">
         <span class="ichip sm ${n.level === 'danger' ? 'red' : n.level === 'warn' ? 'amber' : n.level === 'ok' ? 'green' : ''}">${ic(NOTIF_IC[n.type] || 'bell', 'sm')}</span>
-        <span class="n-body"><b>${esc(n.title)}</b><small>${esc(n.body || '')}</small><em>${ago(n.createdAt)}</em></span></a>`).join('') || emptyHtml('bell-off', 'No tienes avisos', 'Aquí verás facturas próximas, presupuestos, alertas y previsiones.')}</div>
+        <span class="n-body"><b>${esc(n.title)}</b><small>${esc(n.body || '')}</small><em>${ago(n.createdAt)}</em></span></a>`).join('') || emptyHtml('bell-off', 'No tienes avisos', 'Aquí verás tus pagos próximos, presupuestos, alertas de previsión y los avisos del administrador.')}</div>
       <p class="set-desc" style="margin-top:12px">Elige qué avisos recibir en <a href="#/ajustes">Ajustes</a>.</p>`,
   });
   $$('.notif').forEach((a) => a.addEventListener('click', () => { api('/notifications/read', { method: 'POST', body: { ids: [a.dataset.id] } }).then(refreshNotifs); closeModal(); }));

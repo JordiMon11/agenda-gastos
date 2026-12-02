@@ -7,7 +7,7 @@ try {
   process.loadEnvFile(path.join(__dirname, '..', '.env'));
 } catch {}
 
-const { app, BrowserWindow, shell, Tray, Menu, nativeImage } = require('electron');
+const { app, BrowserWindow, shell, Tray, Menu, nativeImage, dialog } = require('electron');
 const net = require('net');
 
 let cfg = {};
@@ -92,6 +92,7 @@ app.whenReady().then(async () => {
       Menu.buildFromTemplate([
         { label: 'Abrir Agenda de Gastos', click: () => (win ? win.show() : createWindow()) },
         { label: 'Abrir la versión web', click: () => shell.openExternal(SERVER_URL) },
+        { label: `Versión ${app.getVersion()}`, enabled: false },
         { type: 'separator' },
         { label: 'Salir', click: () => app.quit() },
       ])
@@ -99,6 +100,34 @@ app.whenReady().then(async () => {
     tray.on('click', () => (win ? win.show() : createWindow()));
   }
 });
+
+// ---------- Actualizaciones automáticas (Windows y Linux) ----------
+// Busca versiones nuevas en GitHub Releases al abrir y cada 4 horas. La descarga se hace sola
+// en segundo plano y se instala al cerrar la app (o al momento si el usuario pulsa «Reiniciar»).
+function setupAutoUpdate() {
+  if (!app.isPackaged || process.platform === 'darwin') return; // en macOS hace falta firmar la app
+  let autoUpdater;
+  try { ({ autoUpdater } = require('electron-updater')); } catch { return; }
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.on('error', (e) => console.error('[actualización]', e?.message || e));
+  autoUpdater.on('update-downloaded', async (info) => {
+    const r = await dialog.showMessageBox(win || undefined, {
+      type: 'info',
+      title: 'Actualización lista',
+      message: `Hay una versión nueva de Agenda de Gastos (${info.version}).`,
+      detail: 'Se instalará al cerrar la aplicación. ¿Quieres reiniciarla ahora para usarla ya?',
+      buttons: ['Reiniciar ahora', 'Más tarde'],
+      defaultId: 0,
+      cancelId: 1,
+    });
+    if (r.response === 0) setImmediate(() => autoUpdater.quitAndInstall(false, true));
+  });
+  const check = () => autoUpdater.checkForUpdates().catch(() => {});
+  setTimeout(check, 10_000);
+  setInterval(check, 4 * 60 * 60 * 1000);
+}
+app.whenReady().then(setupAutoUpdate);
 
 app.on('activate', () => { if (!win) createWindow(); });
 app.on('window-all-closed', () => app.quit());
