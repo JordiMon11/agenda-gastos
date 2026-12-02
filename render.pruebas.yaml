@@ -10,7 +10,7 @@ services:
     plan: free
     region: frankfurt
     branch: pruebas
-    buildCommand: npm ci --omit=dev
+    buildCommand: npm ci --omit=dev --ignore-scripts
     startCommand: npm start
     healthCheckPath: /healthz
     envVars:

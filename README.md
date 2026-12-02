@@ -99,7 +99,17 @@ test/                Pruebas automáticas (npm test)
 - **Verificación en dos pasos (2FA)** con app autenticadora (Google Authenticator, Microsoft Authenticator, Authy), con 10 códigos de recuperación de un solo uso.
 - **Sesión en cookie** `HttpOnly`, `Secure` y `SameSite=Strict` (JavaScript no puede leerla). Los tokens se guardan en la base de datos solo como hash.
 - **Protección CSRF**: las peticiones que modifican datos exigen una cabecera propia y el mismo origen.
-- **Contraseñas con scrypt**, mínimo 8 caracteres con letras y números, comparación en tiempo constante.
+- **Todos los datos cifrados en reposo** con AES-256-GCM: la base de datos completa (usuarios, gastos, ingresos, cuentas, huchas, bancos, presupuestos, ajustes…), las fotos de los tickets y la cola de correo. La clave se deriva (HKDF-SHA256) de `APP_SECRET`, que solo está en el servidor: quien robe la base de datos o una copia de Neon solo ve datos ilegibles. En PostgreSQL los datos cifrados van en la tabla `app_state_cifrado`, que una versión antigua de la app no puede sobrescribir. Los datos anteriores se cifran solos al arrancar.
+  - ⚠️ **Guarda una copia de `APP_SECRET`** (Render → Environment) en un gestor de contraseñas: sin ella los datos no se pueden recuperar. Si la cambias, pon la anterior en `APP_SECRET_ANTERIOR` y la app volverá a cifrar todo con la nueva.
+  - Para comprobarlo: `https://tu-app.onrender.com/healthz` debe mostrar `"cifrado": true`.
+- **Contraseñas con scrypt** (N=2^17, lo que recomienda OWASP), calculadas sin bloquear el servidor; las antiguas se refuerzan solas al entrar. Mínimo 8 caracteres con letras y números, comparación en tiempo constante.
+- **Sesiones** que caducan a los 30 días o tras 14 días sin uso. Cambiar o restablecer la contraseña cierra el resto de sesiones.
+- **Límites de peticiones** por IP en toda la API, además de los específicos de inicio de sesión, registro, recuperación e invitaciones.
+- **Sin cuerpos comprimidos** (gzip/deflate/brotli) en las peticiones: elimina las bombas de descompresión y los fallos de Brotli de Node.js de 2026.
+- **CSRF reforzado** con `Sec-Fetch-Site`: otra web no puede modificar datos aunque el navegador envíe la cookie.
+- **Descarga completa de datos** registrada y avisada por correo.
+- **Uso sin conexión**: en el dispositivo nunca se guardan datos de seguridad, sesiones, administración, bancos, exportaciones ni fotos; al cerrar sesión se borra la copia.
+- **Cadena de suministro** (OWASP A03:2025): `.npmrc` con `ignore-scripts` (los gusanos de npm de 2025-2026 se propagaban con scripts de instalación), versiones exactas del `package-lock.json`, sin adoptar versiones recién publicadas, y GitHub Actions fijadas a commits concretos con permisos mínimos y sin credenciales guardadas.
 - **Bloqueo** de la cuenta 15 minutos tras 5 contraseñas incorrectas, límite de intentos por IP y límite de códigos 2FA por intento.
 - **Secreto del 2FA cifrado** con AES-256-GCM (clave en la variable `APP_SECRET`).
 - **Cabeceras de seguridad**: CSP estricta (sin scripts en línea), HSTS, X-Frame-Options, Referrer-Policy, Permissions-Policy, etc.

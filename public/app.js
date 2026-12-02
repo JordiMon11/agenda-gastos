@@ -1538,7 +1538,7 @@ function regenCodes() {
 }
 const EV_ICON = {
   login: ['log-in', ''], logout: ['log-out', ''], register: ['badge-check', 'good'], login_failed: ['shield-alert', 'bad'], login_2fa_failed: ['shield-alert', 'bad'],
-  locked: ['lock-keyhole', 'bad'], login_recovery: ['key-round', ''], password_changed: ['key-round', 'good'], twofa_enabled: ['shield-check', 'good'],
+  locked: ['lock-keyhole', 'bad'], login_recovery: ['key-round', ''], password_changed: ['key-round', 'good'], data_export: ['download', ''], twofa_enabled: ['shield-check', 'good'],
   twofa_disabled: ['shield-alert', 'bad'], recovery_regenerated: ['key-round', ''], session_revoked: ['circle-x', ''],
 };
 const devIcon = (d) => (/Android|iPhone/.test(d) ? 'smartphone' : /escritorio/.test(d) ? 'monitor' : 'laptop');

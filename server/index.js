@@ -68,9 +68,15 @@ const app = express();
 app.set('trust proxy', 1);
 app.disable('x-powered-by');
 app.use(S.securityHeaders);
-app.use('/api/receipts', express.json({ limit: '8mb' })); // fotos de tickets
-app.use('/api/imports', express.json({ limit: imports.JSON_LIMIT })); // extractos bancarios (solo en memoria)
-app.use(express.json({ limit: '200kb' }));
+// inflate:false → no se aceptan cuerpos comprimidos (gzip/deflate/brotli): la app no los usa y evita
+// toda la familia de fallos de descompresión (bombas zip, CVE de Brotli en Node.js de 2026).
+app.use('/api/receipts', express.json({ limit: '8mb', inflate: false })); // fotos de tickets
+app.use('/api/imports', express.json({ limit: imports.JSON_LIMIT, inflate: false })); // extractos bancarios (solo en memoria)
+app.use(express.json({ limit: '200kb', inflate: false }));
+// Límites de peticiones por IP (frenan robots, fuerza bruta y abusos)
+app.use('/api', S.rateLimit({ name: 'api', max: 900, windowMs: 5 * 60 * 1000 }));
+app.use('/api/invites/check', S.rateLimit({ name: 'inv', max: 20, windowMs: 15 * 60 * 1000 }));
+app.use('/ci', S.rateLimit({ name: 'ci', max: 30, windowMs: 15 * 60 * 1000 }));
 app.use(require('./android').router); // app de Android: assetlinks y clave de firma para GitHub Actions
 app.use('/api', S.csrfGuard);
 app.use(express.static(path.join(ROOT, 'public'), {
@@ -382,6 +388,9 @@ function lanAddresses() {
 async function start(port = Number(process.env.PORT || 3000)) {
   await store.init();
   avisos.ensure();
+  await store.sealNowIfNeeded();
+  if (!require('./cifrado').enabled()) console.warn('   ⚠ Falta APP_SECRET: los datos se guardan SIN cifrar');
+  else console.log('   Cifrado de datos: AES-256-GCM ✅');
   migrateCategoryIcons();
   auth.migrateSessions();
   auth.ensureAdmin();
@@ -400,6 +409,14 @@ async function start(port = Number(process.env.PORT || 3000)) {
     server.on('error', reject);
   });
 }
+
+// Errores inesperados (OWASP A10:2025): se registran sin cortar el servicio; si el proceso queda en
+// un estado desconocido, se cierra y Render lo vuelve a arrancar limpio.
+process.on('unhandledRejection', (e) => console.error('[error no controlado]', e?.message || e));
+process.on('uncaughtException', (e) => {
+  console.error('[excepción no controlada]', e?.stack || e);
+  store.flush().finally(() => process.exit(1));
+});
 
 if (require.main === module)
   start().catch((e) => {
