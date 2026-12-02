@@ -304,6 +304,9 @@ function refreshNotifications(user) {
       const fc = require('./forecast').forecast(user, { horizon: 40 });
       const low = fc.series.find((x) => x.realistic < L.financeOf(user).lowBalance);
       if (low) add({ key: `low:${mk}`, type: 'forecast', level: low.realistic < 0 ? 'danger' : 'warn', title: 'Previsión de saldo bajo', body: `Tu saldo podría bajar a ${fmt(low.realistic)} el ${D.parse(low.date).toLocaleDateString('es-ES', { day: 'numeric', month: 'long' })}.`, link: '#/previsiones' });
+      // Alerta de Previsiones: este mes vas a gastar bastante más que el anterior
+      const more = fc.alerts.find((a) => a.level === 'warn' && /gastarás aproximadamente un \d+ % más/.test(a.text));
+      if (more) add({ key: `fcmore:${mk}`, type: 'forecast', level: 'warn', title: 'Este mes vas a gastar más', body: more.text, link: '#/previsiones' });
     } catch (e) { console.error('[avisos] previsión', e.message); }
   }
   if (p.weekly && t.getDay() === 1 && of(db.expenses, user.id).length) add({ key: `weekly:${D.ymd(t)}`, type: 'weekly', title: 'Tu resumen semanal está listo', body: 'Mira cuánto gastaste e ingresaste la semana pasada.', link: '#/semanal' });
@@ -313,6 +316,12 @@ function refreshNotifications(user) {
     const bal = sum(db.savingMoves.filter((m) => m.savingId === s.id), (m) => (m.type === 'in' ? m.amount : -m.amount));
     if (bal >= s.goal) add({ key: `goal:${s.id}:${s.goal}`, type: 'goal', level: 'ok', title: `¡Objetivo conseguido: ${s.name}!`, body: `Ya tienes ${fmt(bal)} de ${fmt(s.goal)}.`, link: '#/ahorros' });
   }
+  // Avisos y noticias del administrador (uno por aviso y usuario)
+  try {
+    for (const a of require('./avisos').active(true)) {
+      add({ key: `ann:${a.id}`, type: 'announcement', level: a.type === 'warn' ? 'warn' : a.type === 'ok' ? 'ok' : 'info', title: a.type === 'warn' ? 'Aviso importante' : a.type === 'ok' ? 'Novedades' : 'Aviso del administrador', body: a.text, link: '#/dashboard' });
+    }
+  } catch (e) { console.error('[avisos] administración', e.message); }
   if (changed) store.save();
   return changed;
 }

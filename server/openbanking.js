@@ -207,7 +207,7 @@ function connView(c) {
 function notify(user, key, title, text, level = 'warn') {
   if (!Array.isArray(db.notifications)) return;
   if (db.notifications.some((n) => n.userId === user.id && n.key === key)) return;
-  db.notifications.push({ id: store.id(), userId: user.id, key, type: 'bank', level, title, text, link: '#/cuentas', read: false, createdAt: nowIso() });
+  db.notifications.push({ id: store.id(), userId: user.id, key, type: 'bank', level, title, text, body: text, link: '#/cuentas', read: false, createdAt: nowIso() });
 }
 const sessionOf = (c) => S.decrypt(c.sessionEnc);
 

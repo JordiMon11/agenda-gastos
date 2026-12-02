@@ -94,6 +94,14 @@ async function emailEveryone(a) {
   return sent;
 }
 
+// Mete el aviso en la campana de todos al momento (si no, entra en su próxima consulta)
+function notifyAll() {
+  try {
+    const I = require('./insights');
+    for (const u of db.users.filter((x) => !x.blocked)) I.refreshNotifications(u);
+  } catch (e) { console.error('[avisos] campana', e.message); }
+}
+
 // ---------- Invitaciones ----------
 const inviteStatus = (i, now = Date.now()) =>
   i.usedAt ? 'usada' : i.revokedAt ? 'anulada' : Date.parse(i.expiresAt) <= now ? 'caducada' : 'pendiente';
@@ -159,6 +167,7 @@ router.post('/announcements', h(async (req, res) => {
   ensure();
   const a = { id: store.id(), ...readAnnouncement(req.body || {}), createdAt: nowIso(), createdBy: req.user.id };
   db.announcements.push(a);
+  notifyAll();
   let emailed = 0;
   if (req.body?.email) {
     emailed = await emailEveryone(a);
